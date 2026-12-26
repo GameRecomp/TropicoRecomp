@@ -4,7 +4,7 @@
 A text field (the name of a saved game, among others) is edited in a loop
 of its own, in the function at 0x503260, until Enter or Esc. Clicking a
 dialog's OK while a name was being edited did nothing; only Enter worked.
-This is how the game itself behaves; `games/tropico1/patch_textedit.c`
+This is how the game itself behaves; `app/src/patches/tropico1/textedit.rs`
 changes it.
 
 ## The input queue

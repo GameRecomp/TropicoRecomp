@@ -1,6 +1,6 @@
 # Tropico 2: scrolling the map
 
-What `games/tropico2/patch_scroll.c` changes and why: dragging the map and
+What `app/src/patches/tropico2/scroll.rs` changes and why: dragging the map and
 edge scrolling only where it helps, as for Tropico
 ([tropico1-scroll.md](tropico1-scroll.md)). Addresses are in `Tropico2.exe`
 (GOG 2.1.0.14).

@@ -14,7 +14,7 @@ Not in files, not in commit messages, not in issues or pull requests.
 | Never in the repository | Fine |
 |---|---|
 | Anything from `orig/`: executables, DLLs, archives, movies, music, maps, manuals | SHA-256 hashes, file names and sizes |
-| Generated (lifted) C, or any binary built from it | The tools that generate it |
+| Translated (lifted) code, or anything built from it | The tools that generate it |
 | Disassembly listings, decompiled function bodies | Addresses, counts, names we invented, our own description of behaviour |
 | Screenshots, recordings, extracted art, sound or text | Synthetic test fixtures we wrote and built ourselves |
 | Code copied from Wine, ReactOS, SDKs with restrictive licences, or projects without a licence | Code written from public documentation and observation |
@@ -51,7 +51,7 @@ Within the first five lines, in that language's comment syntax:
 ```
 
 This covers everything we write that is code or build configuration,
-including scripts, hooks, build files and the C headers of the runtime.
+including scripts, hooks and build files.
 Documentation in Markdown does not need it. Code taken from another project
 keeps that project's identifier and notice, and is only taken if its licence
 is compatible with MIT.
@@ -60,13 +60,12 @@ Lifted code is the exception in the other direction: it is derived from the
 game, is not ours to license, and so gets no MIT identifier. It is never
 committed anyway.
 
-## 5. The C back end stays intact
+## 5. Our own code is Rust
 
-There are two back ends from the same IR: generated C (`rc-emit-c`, built
-with CMake) and native code (`rc-emit-native`, for the converter). A change
-to the IR, the lifter or the runtime contract keeps both working, and the
-difftest (`cargo run --release -p rc-difftest`) passes for both. The C path
-is the one to read and debug; it is never dropped in favour of the other.
+The recompiler, the runtime, the Windows replacement, the platform layer, the program and the web page. The
+games' code is translated by Cranelift (native) and by our WebAssembly back end, from the same IR; a change to
+the IR, the lifter or the runtime keeps both working, and the difftest (`cargo run --release -p rc-difftest`)
+passes for both.
 
 ## Everything else
 

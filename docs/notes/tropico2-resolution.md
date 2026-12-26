@@ -1,6 +1,6 @@
 # Tropico 2: widescreen and the window's size
 
-What `games/tropico2/patch_resolution.c` changes and why. Addresses are in
+What `app/src/patches/tropico2/resolution/` changes and why. Addresses are in
 `Tropico2.exe` of the GOG release 2.1.0.14. No widescreen patch for Tropico 2
 was found to start from (searched November 2026: PCGamingWiki lists only 4:3
 and 5:4 modes; the forums suggest wrappers such as dgVoodoo, which stretch
@@ -31,7 +31,7 @@ from the 1600x1200 layout its bottom is cut off).
 
 ## The window's size
 
-The game screen takes the size wanted (the window's, or settings.ini's WxH)
+The game screen takes the size wanted (the window's, or config.json's WxH)
 when that is at least as high as the interface size's own; the interface
 keeps its size and the rest is world. A window lower than the size's own
 gets the size's own height and only its shape (a multiple of 4 wide, never
@@ -176,7 +176,7 @@ The graphics page's right page (`'_rpg'`) holds the 3D mode's choice
 DirectDraw, so it means nothing) and below it the resolution (`'reso'`), a
 slider of the interface size. They become the filter's choice (nearest or
 linear) and the scale's slider: the game screen is the window's size (or
-settings.ini's WxH) divided by 1x, 1.5x, 2x, 2.5x, 3x, 4x or 5x, those that
+config.json's WxH) divided by 1x, 1.5x, 2x, 2.5x, 3x, 4x or 5x, those that
 leave at least 640x480, shown as large as fits; the interface takes the
 largest of the game's sizes that fits that screen.
 
@@ -213,7 +213,7 @@ loop.
   slider titles of their own.
 - A chosen button sets the variable (`0x0058ecb0`) and sends `'stat'` to the
   page, whose handler compares the control's name with `'rend'` at
-  `0x006d2e52`. The patch sets the filter there (settings.ini's `pixels`),
+  `0x006d2e52`. The patch sets the filter there (config.json's `pixels`),
   and clears the name, so the handler does nothing more.
 - The size changes while playing: the current screen (`0x006cf0e0`, no
   arguments) changes to a size with its method at vtable `+0x70` (the size,
@@ -238,12 +238,12 @@ The slider's value under it is looked up among the options' texts
 at it: `1.5x (1280x720)`. The label sizes itself to its text.
 
 The patch's own texts are in the language of the game's texts
-(`games/tropico2/lang.c`): the program keeps no number for it, so it is the
+(`app/src/patches/tropico2/lang.rs`): the program keeps no number for it, so it is the
 language whose common short words `Data/text.{}` holds most often.
 
 ## The setting
 
-`resolution` in `settings.ini` (shared with Tropico, where it is a size):
+`resolution` in `config.json` (shared with Tropico, where it is a size):
 for Tropico 2 the size the game screen is a scale of. `window` takes the
 window's (the screen's in full screen, the page's in a browser) and follows
 it; WxH takes that; `off` keeps the game's own sizes and 4:3 (the slider

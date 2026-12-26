@@ -3,7 +3,7 @@
 The patches show a few words the game has no text for, such as "(window)"
 after the window's size on the options page's resolution slider. They are
 given in the language of the game's own texts, from a small table in
-`games/tropico1/lang.c`; the window's title names that language. Addresses
+`app/src/patches/tropico1/lang.rs`; the window's title names that language. Addresses
 are in `Tropico.EXE` (GOG 2.1.0.14).
 
 ## Which language the game is in
@@ -52,7 +52,7 @@ game's character set, Windows-1252, written as escapes in the source
 | `TROPICO1_T_NO_EDGE_SCROLL` | No edge scrolling | Kein Rand-Scrollen | Sin desplazamiento en bordes | Pas de défilement aux bords | Nessuno scorrimento ai bordi |
 | `TROPICO1_T_NO_EDGE_SCROLL_TIP` | (the box's tooltip, in each language) | | | | |
 
-To add a text: a name in `tropico1_text` and a row in `texts[]` in `lang.c`,
+To add a text: a name in `tropico1_text` and a row in `texts[]` in `lang.rs`,
 one column per language. To add a language: a name in `tropico1_lang`, the
 game's number for it in `from_game[]`, and a column in `texts[]`.
 

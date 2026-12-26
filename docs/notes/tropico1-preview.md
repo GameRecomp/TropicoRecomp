@@ -1,6 +1,6 @@
 # Tropico 1: the scenario screen's island preview
 
-What `games/tropico1/patch_preview.c` changes and why. Addresses are in
+What `app/src/patches/tropico1/preview.rs` changes and why. Addresses are in
 `Tropico.EXE` (GOG 2.1.0.14).
 
 ## The preview
