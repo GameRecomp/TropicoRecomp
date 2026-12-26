@@ -128,10 +128,9 @@ pub fn hide(files: &[&'static str]) {
 
 /// Where an existing file is (the user directory first), whether it is a directory, its size.
 pub(crate) fn find_existing(rel: &[u8]) -> Option<(PathBuf, bool, u64)> {
-    let hidden = HIDDEN.get().is_some_and(|l| {
-        l.iter()
-            .any(|h| h.as_bytes().eq_ignore_ascii_case(rel))
-    });
+    let hidden = HIDDEN
+        .get()
+        .is_some_and(|l| l.iter().any(|h| h.as_bytes().eq_ignore_ascii_case(rel)));
     if hidden {
         return None;
     }

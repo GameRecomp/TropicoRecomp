@@ -1017,6 +1017,11 @@ stdcall! {
         2
     }
     fn update_window(cpu, hwnd) {
+        // A game's screen paints even before the window is shown (Windows would not): Tropico
+        // draws its first picture so, and scripted runs count that frame.
+        if get(hwnd).is_some_and(|w| w.game && w.style & WS_VISIBLE == 0 && !w.upd.is_empty()) {
+            window::send(cpu, hwnd, WM_PAINT, 0, 0);
+        }
         update(cpu, hwnd);
         window::exists(hwnd).into()
     }
