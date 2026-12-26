@@ -9,8 +9,7 @@
 //! reservations of their own. It is deterministic: the same calls give the same addresses.
 //! Every heap (`HeapCreate`; 0 is the process heap) reuses only its own freed blocks, as
 //! Windows' heaps do: a DLL with its own C runtime then never gets a block the program filled
-//! and freed. (Northland's music driver reads a field of a new object that its constructor
-//! leaves unset when it fails.)
+//! and freed.
 
 use crate::mem;
 use std::collections::BTreeMap;

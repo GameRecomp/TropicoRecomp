@@ -441,7 +441,7 @@ stdcall! {
         date_time(false, flags, time, out, size)
     }
     fn get_computer_name(c, buffer, size) {
-        let name = b"CULTURES";
+        let name = b"TROPICO";
         let n = name.len() as u32;
         if ld32(size) <= n {
             st32(size, n + 1);

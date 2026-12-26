@@ -176,8 +176,8 @@ pub fn trap(c: &mut Cpu, addr: u32, why: &str) -> ! {
 }
 
 /// A fixed CPU: a P6-class Intel processor with FPU, TSC, CX8, CMOV and MMX (a Pentium II),
-/// and no SSE. Programs of the time rely on MMX (Bink has MMX code paths; Cultures 1 draws its sprites in
-/// 16-bit modes only when CPUID reports it). `[eax, ebx, ecx, edx]` for the leaf in `eax`.
+/// and no SSE. Programs of the time rely on MMX (Bink has MMX code paths).
+/// `[eax, ebx, ecx, edx]` for the leaf in `eax`.
 pub fn cpuid(leaf: u32) -> [u32; 4] {
     match leaf {
         // "GenuineIntel"

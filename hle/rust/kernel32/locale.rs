@@ -271,7 +271,7 @@ stdcall! {
             return n;
         }
         // A buffer too small fails, but as on Windows only after it was filled: programs that
-        // pass the length without the terminator into a zeroed buffer rely on that (Northland).
+        // pass the length without the terminator into a zeroed buffer rely on that.
         for i in 0..n.min(dn) {
             st16(d + 2 * i, to_wide(ld8(s + i)));
         }
