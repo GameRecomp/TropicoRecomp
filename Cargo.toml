@@ -2,7 +2,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "hle", "platform", "recomp/crates/*", "runtime",
+    "app", "hle", "platform", "recomp/crates/*", "runtime",
 ]
 
 [workspace.package]

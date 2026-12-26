@@ -7,16 +7,16 @@
 # Reads games/GAME/scenarios/SCENARIO.conf:
 #   STOP_AT=DLL!name   pass when the program first calls this import, or
 #   FRAMES=N           pass when frame N has been presented
-#   INPUT=file         scripted input (beside the .conf; see hle/frames.c)
+#   INPUT=file         scripted input (beside the .conf; see hle/rust/frames.rs)
 #   SCREENSHOT=N       compare frame N with the accepted screenshot
 #   TOLERANCE=B        differing bytes allowed in that comparison (default 0)
 #   TIMEOUT=S          seconds (default 60)
 #   INI_SET="F:K=V ..." settings in the game's initialisation file F,
 #                      changed in the user directory's copy of it (made
 #                      from the game's at the start of the run)
-# and runs build/release/games/GAME/GAME headless, on the virtual clock, on the game in $<GAME>_DIR
+# and runs target/release/tropico (or $BIN) headless, on the virtual clock, on the game in $<GAME>_DIR
 # (default orig/t1/app for tropico1) with a fresh user directory, at the
-# game's own resolution (RC_RESOLUTION=off unless set: a fresh settings.ini
+# game's own resolution (RC_RESOLUTION=off unless set: fresh settings
 # would follow the window, whose size depends on the screen).
 #
 # The sequence of API calls (names only, gzip-compressed: Bink alone makes
@@ -43,8 +43,8 @@ INI_SET=
 # shellcheck disable=SC1090
 . "$conf"
 
-bin="build/release/games/$game/$game"
-[ -x "$bin" ] || { echo "build $bin first (cmake --build --preset release)" >&2; exit 2; }
+bin=${BIN:-target/release/tropico}
+[ -x "$bin" ] || { echo "build $bin first (cargo build --release -p tropico)" >&2; exit 2; }
 var=$(printf '%s_DIR' "$game" | tr '[:lower:]' '[:upper:]')
 case "$game" in
     tropico1) default_dir=orig/t1/app ;;
@@ -69,7 +69,7 @@ shot=
 rm -f "$base.bmp"
 RC_CLOCK=virtual RC_RESOLUTION=${RC_RESOLUTION:-off} SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-offscreen} RC_STOP_AT="$STOP_AT" RC_FRAMES="$FRAMES" \
     RC_INPUT="${INPUT:+$dir_s/$INPUT}" RC_SCREENSHOT="$shot" RC_TRACE=imports \
-    timeout "$TIMEOUT" "$bin" "$dir" "$user" 2>&1 |
+    timeout "$TIMEOUT" "$bin" --game-dir "$dir" --user-dir "$user" 2>&1 |
     LC_ALL=C awk -v gz="gzip -n > $base.trace.gz" -v logf="$log" '
         BEGIN { printf "" > logf }
         match($0, /^\[import\] [^ (]*![^ (]*/) { print substr($0, 10, RLENGTH - 9) | gz; next }
