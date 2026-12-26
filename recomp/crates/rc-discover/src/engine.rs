@@ -1348,7 +1348,12 @@ impl<'a> Engine<'a> {
                 .funcs
                 .range(x.saturating_sub(0x1000)..=x.saturating_add(15))
             {
-                if bits & !weak != 0 {
+                // One that starts where functions do, on a boundary or right after other code or
+                // padding, is real (a table of constructors is all that names some).
+                let starts = matches!(self.sp.get(f - 1), Some(INSN | BODY | PAD))
+                    || self.after_padding(f)
+                    || self.after_jump(f);
+                if bits & !weak != 0 || starts {
                     continue;
                 }
                 if (f > x) || self.reaches(f, x) {
@@ -1394,6 +1399,16 @@ impl<'a> Engine<'a> {
         va.is_multiple_of(16)
             && (self.sp.get(va - 1) == Some(PAD)
                 || matches!(self.img.byte(va - 1), Some(0xcc | 0x90 | 0xc3)))
+    }
+
+    /// `va` is 16-byte aligned and the bytes before it are a jump into code (a function's end).
+    fn after_jump(&self, va: u32) -> bool {
+        va.is_multiple_of(16)
+            && self.img.byte(va - 5) == Some(0xe9)
+            && self
+                .img
+                .dword(va - 4)
+                .is_some_and(|rel| self.is_exec(va.wrapping_add(rel)))
     }
 
     fn trusted_roots(&mut self) {
