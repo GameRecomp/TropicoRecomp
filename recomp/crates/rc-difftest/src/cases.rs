@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Test instances: single instructions and fixtures, their random states,
-//! and lifting each into a C program.
-
-use std::fmt::Write as _;
+//! and lifting each into a program of its own.
 
 use iced_x86::{
     Code, Decoder, DecoderOptions, Encoder, EncodingKind, FlowControl, Formatter, Instruction,
     IntelFormatter, MemoryOperand, MemorySize, Mnemonic, OpKind, Register, RflagsBits,
 };
-use rc_discover::{Flow, Options};
+use rc_discover::{Flow, Image, Options, Section};
 use rc_ir::Stmt;
-use rc_pe::builder::PeBuilder;
-use rc_pe::{Image, PeFile, SectionFlags};
 
 use crate::{CODE, STACK, WINDOW, WINDOW_SIZE};
 
@@ -70,6 +66,9 @@ pub const X87_IN: usize = 0x780;
 pub const X87_OUT: usize = 0x700;
 /// Values on the x87 stack before the instruction under test.
 pub const X87_DEPTH: u8 = 6;
+/// Where MMX tests load mm0 to mm7 from, and store them to afterwards (window offsets).
+pub const MMX_IN: usize = 0x610;
+pub const MMX_OUT: usize = 0x660;
 
 /// How states for an instance are made.
 #[derive(Debug, Clone)]
@@ -211,6 +210,8 @@ fn operand(kind: &str, as_mem: bool, shift: bool, rng: &mut Rng) -> Option<Op> {
         "imm8_const_1" => Op::I(1),
         "st0" => Op::R(Register::ST0),
         "sti_opcode" => Op::R(st(1 + rng.below(u32::from(X87_DEPTH) - 1))),
+        "mm_or_mem" if as_mem => Op::M(mem(rng)),
+        "mm_reg" | "mm_rm" | "mm_or_mem" => Op::R(mmx(rng.below(8))),
         _ => return None,
     })
 }
@@ -308,6 +309,44 @@ fn wrap_x87(body: &[u8], depth_after: u8) -> Vec<u8> {
     v
 }
 
+fn mmx(n: u32) -> Register {
+    [
+        Register::MM0,
+        Register::MM1,
+        Register::MM2,
+        Register::MM3,
+        Register::MM4,
+        Register::MM5,
+        Register::MM6,
+        Register::MM7,
+    ][n as usize]
+}
+
+/// Whether the instruction works on MMX registers.
+fn uses_mmx(ins: &Instruction) -> bool {
+    ins.mnemonic() == Mnemonic::Emms
+        || (0..ins.op_count())
+            .any(|i| ins.op_kind(i) == OpKind::Register && ins.op_register(i).is_mm())
+}
+
+/// `lea esp,[esp-0x40]; movq mmj,[in + 8j]` for all eight, the instruction, `movq
+/// [out + 8j],mmj`, `emms; lea esp,[esp+0x40]; ret`.
+fn wrap_mmx(body: &[u8]) -> Vec<u8> {
+    let w = WINDOW;
+    let mut v = vec![0x8d, 0x64, 0x24, 0xc0];
+    for j in 0..8u32 {
+        v.extend([0x0f, 0x6f, (j << 3 | 5) as u8]);
+        v.extend(disp32(w + MMX_IN as u32 + 8 * j));
+    }
+    v.extend_from_slice(body);
+    for j in 0..8u32 {
+        v.extend([0x0f, 0x7f, (j << 3 | 5) as u8]);
+        v.extend(disp32(w + MMX_OUT as u32 + 8 * j));
+    }
+    v.extend([0x0f, 0x77, 0x8d, 0x64, 0x24, 0x40, 0xc3]);
+    v
+}
+
 fn text(ins: &Instruction) -> String {
     let mut f = IntelFormatter::new();
     let mut s = String::new();
@@ -382,6 +421,8 @@ pub fn instances(rng: &mut Rng) -> Vec<Instance> {
                         continue;
                     }
                     wrap_x87(&bytes, after as u8)
+                } else if uses_mmx(&d) {
+                    wrap_mmx(&bytes)
                 } else {
                     wrap(&bytes, delta)
                 };
@@ -597,6 +638,10 @@ impl Instance {
                 Kind::Str => {
                     s.regs[6] = WINDOW + 0x200 + rng.below(0x40);
                     s.regs[7] = WINDOW + 0x500 + rng.below(0x40);
+                    // A third overlap by a few bytes: a forward copy then repeats a pattern.
+                    if rng.below(3) == 0 {
+                        s.regs[7] = s.regs[6] + rng.below(17) - 8;
+                    }
                     s.regs[1] = rng.below(20);
                     if rng.below(2) == 0 {
                         s.eflags |= 0x400;
@@ -660,6 +705,18 @@ impl Instance {
             }
             _ => {}
         }
+        // A random 64-bit count is past every lane's width; an MMX shift by a register is
+        // tried with small ones too.
+        if matches!(
+            m,
+            M::Psllw | M::Pslld | M::Psllq | M::Psrlw | M::Psrld | M::Psrlq | M::Psraw | M::Psrad
+        ) && ins.op_kind(1) == OpKind::Register
+            && ins.op_register(1) != ins.op_register(0)
+            && rng.below(4) != 0
+        {
+            let at = MMX_IN + 8 * ins.op_register(1).number();
+            s.window[at..at + 8].copy_from_slice(&u64::from(rng.below(72)).to_le_bytes());
+        }
         if is_shift(m) {
             let ci = if matches!(m, M::Shld | M::Shrd) { 2 } else { 1 };
             let count = match ins.op_kind(ci) {
@@ -693,49 +750,35 @@ impl Instance {
 pub fn lift_functions(inst: &Instance) -> (Vec<rc_ir::Function>, std::collections::BTreeSet<u32>) {
     let mut text = inst.code.clone();
     text.resize(0x1000, 0xcc);
-    let mut b = PeBuilder::new(0x0040_0000);
-    let flags = SectionFlags::CODE | SectionFlags::EXECUTE | SectionFlags::READ;
-    b.add_section(".text", flags, text, 0);
-    b.set_entry(CODE);
-    let file = b.build();
-    let pe = PeFile::parse(&file).expect("own PE parses");
-    let image = Image::new(&pe);
-    let map = rc_discover::discover(&pe, &image, &Options::default());
-    let entries = map.functions.iter().map(|f| f.addr).collect();
+    let image = Image {
+        base: 0x0040_0000,
+        preferred_base: 0x0040_0000,
+        entry: CODE,
+        sections: vec![Section {
+            name: ".text".into(),
+            va: CODE,
+            size: text.len() as u32,
+            exec: true,
+            data: text,
+        }],
+        imports: Default::default(),
+        exports: Vec::new(),
+        is_dll: false,
+        relocs: Default::default(),
+    };
+    let map = rc_discover::discover(&image, &Options::default(), "case", "");
+    let entries = map.functions.iter().map(|f| f.entry.0).collect();
     let funcs = map
         .functions
         .iter()
-        .map(|f| rc_x86::lift_function(&image, &map, f))
+        .map(|f| {
+            let mut f = rc_x86::lift_function(&image, &map, f);
+            // As the programs are built.
+            rc_x86::fuse_compares(&image, &mut f);
+            f
+        })
         .collect();
     (funcs, entries)
-}
-
-/// The program as C: declarations, definitions with its table
-/// `p<k>_table`, and the number of functions.
-pub fn lift_program(
-    funcs: &[rc_ir::Function],
-    entries: &std::collections::BTreeSet<u32>,
-    k: usize,
-) -> (String, String, usize) {
-    let names = rc_emit_c::Entries {
-        prefix: format!("p{k}_"),
-        entries: entries.clone(),
-    };
-    let opts = rc_emit_c::Options {
-        comments: true,
-        flags_at_return: true,
-    };
-    let mut decls = String::new();
-    let mut defs = String::new();
-    let mut table = format!("const rc_fn_entry p{k}_table[] = {{\n");
-    for lf in funcs {
-        let _ = writeln!(decls, "void p{k}_{:08x}(rc_cpu *c);", lf.addr);
-        defs.push_str(&rc_emit_c::function(&names, lf, opts));
-        let _ = writeln!(table, "    {{{:#010x}u, p{k}_{:08x}}},", lf.addr, lf.addr);
-    }
-    table.push_str("};\n");
-    defs.push_str(&table);
-    (decls, defs, funcs.len())
 }
 
 /// Inputs for an x87 test: control word, input stack, memory operand.
