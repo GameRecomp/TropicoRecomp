@@ -118,8 +118,23 @@ pub fn user_path(rel: &[u8], create: bool) -> Option<PathBuf> {
     resolve(user_dir(), rel, create)
 }
 
+/// Files the program is told do not exist, below its installation directory with `/`.
+static HIDDEN: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+
+/// Hide files from the program (once, before it starts): an intro film it goes on without.
+pub fn hide(files: &[&'static str]) {
+    let _ = HIDDEN.set(files.to_vec());
+}
+
 /// Where an existing file is (the user directory first), whether it is a directory, its size.
 pub(crate) fn find_existing(rel: &[u8]) -> Option<(PathBuf, bool, u64)> {
+    let hidden = HIDDEN.get().is_some_and(|l| {
+        l.iter()
+            .any(|h| h.as_bytes().eq_ignore_ascii_case(rel))
+    });
+    if hidden {
+        return None;
+    }
     [user_dir(), game_dir()].into_iter().find_map(|d| {
         let p = resolve(d, rel, false)?;
         let (is_dir, size) = hostfs::stat(&p)?;

@@ -14,6 +14,8 @@ pub struct Game {
     pub patches: fn(),
     /// The changes to its data, once that is in guest memory.
     pub loaded: fn(),
+    /// The films at its start, which it goes on without.
+    pub intro: &'static [&'static str],
     /// 256 x 256 pixels, straight-alpha RGBA.
     pub icon: &'static [u8],
 }
@@ -32,6 +34,7 @@ pub const GAMES: [Game; 2] = [
         guest_dir: "C:\\Tropico",
         patches: patches::tropico1::register,
         loaded: patches::tropico1::loaded,
+        intro: &["movies/preintro.bik", "movies/intro_01.bik"],
         icon: icon!("tropico1"),
     },
     Game {
@@ -41,6 +44,7 @@ pub const GAMES: [Game; 2] = [
         guest_dir: "C:\\Tropico2",
         patches: patches::tropico2::register,
         loaded: patches::tropico2::loaded,
+        intro: &["movies/intro.bik"],
         icon: icon!("tropico2"),
     },
 ];

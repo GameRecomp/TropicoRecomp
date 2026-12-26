@@ -53,6 +53,9 @@ unsafe extern "C" fn setup() {
     rc_platform::window_icon(game.icon, 256);
     eprintln!("title: {}{suffix}", game.title);
     rc_hle::rc_hle_all();
+    if rc_platform::display_get().skip_intro {
+        rc_hle::kernel32::file::hide(game.intro);
+    }
     (game.patches)();
 }
 
