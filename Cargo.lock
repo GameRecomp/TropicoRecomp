@@ -928,7 +928,7 @@ checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 
 [[package]]
 name = "rc-cli"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "rc-convert",
  "rc-discover",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "rc-convert"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.8.9",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "rc-difftest"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "iced-x86",
  "rc-discover",
@@ -972,14 +972,14 @@ dependencies = [
 
 [[package]]
 name = "rc-difftest-harness"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "rc-runtime",
 ]
 
 [[package]]
 name = "rc-discover"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "iced-x86",
  "rc-pe",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "rc-emit-native"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "rc-emit-wasm"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "rc-ir",
  "wasm-encoder",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "rc-hle"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "rc-platform",
  "rc-runtime",
@@ -1014,11 +1014,11 @@ dependencies = [
 
 [[package]]
 name = "rc-ir"
-version = "0.1.2"
+version = "1.0.0"
 
 [[package]]
 name = "rc-manifest"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "serde",
  "sha2",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "rc-media"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -1036,11 +1036,11 @@ dependencies = [
 
 [[package]]
 name = "rc-pe"
-version = "0.1.2"
+version = "1.0.0"
 
 [[package]]
 name = "rc-platform"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "egui",
  "glow",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "rc-runtime"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "libc",
  "libm",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "rc-web"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "rc-convert",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "rc-x86"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "iced-x86",
  "rc-discover",
@@ -1563,7 +1563,7 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "tropico"
-version = "0.1.2"
+version = "1.0.0"
 dependencies = [
  "rc-convert",
  "rc-emit-native",
