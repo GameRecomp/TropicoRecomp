@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: MIT
+//! The HUD across the whole width and at the bottom of a larger game screen, and the world
+//! behind it on the whole of it.
+//!
+//! The game screen's root window lays out its two parts: the HUD's, from the HUD's top to the
+//! bottom at the screen's width, and the world's, from the top to the HUD's top. At the calls
+//! that size them, the HUD's part is given the size's own width until its bar is arranged for
+//! the whole width, and the world's the whole height (else the world is not drawn beside and
+//! behind the HUD). On a higher screen the HUD's part stays where the layout puts it and is
+//! drawn lower. The bar is arranged for the whole width when it is drawn.
+
+use rc_hle::api::{Cpu, Global, ld32, st8, st32};
+use rc_hle::ddraw::{rc_ddraw_stretch_next, rc_ddraw_widen_next};
+use rc_runtime::cpu::{ECX, ESP};
+use rc_runtime::dispatch::on_point;
+
+use super::super::{
+    W_HEIGHT, W_NAME, W_PLACE, W_RECT, W_SHOWN, W_WIDTH, call_method, children, guest_fns, hook,
+    int, local, name, original, parent, preserving, with_parents,
+};
+use super::dialogs;
+use super::sizes::{STOCK, slot_of};
+
+/// In the root window's layout, the calls of the parts' resize method (ecx the part, the width
+/// and the height on the stack): the HUD's part, then the world's. The screen's width and height
+/// are in the layout's frame.
+const HUD_SIZE: u32 = 0x006a_7fda;
+const WORLD_SIZE: u32 = 0x006a_80af;
+const LAYOUT_W: i32 = -0x14;
+const LAYOUT_H: i32 = -0x30;
+
+/// The parts in the root window.
+const ROOT_HUD: u32 = 0x198;
+const ROOT_WORLD: u32 = 0xd4;
+/// A window's method that resizes it (width and height).
+const RESIZE: u32 = 0x14;
+
+/// The HUD's bar (a panel in the HUD's part, its pieces windows of their own) draws itself
+/// (thiscall, two arguments); an image window (a piece) too: the surface and the clip.
+const BAR_DRAW: u32 = 0x0064_4a20;
+const IMAGE_DRAW: u32 = 0x008d_ffb0;
+/// A picture is drawn by its image (thiscall: the surface, x, y, width and height (an image
+/// window passes its own), and the source's x and y).
+const PICTURE_DRAW: u32 = 0x008e_a170;
+/// A window is destroyed (thiscall; every window's destructor ends in this one, also for windows
+/// that are members of another, such as the HUD's part in the root).
+const WINDOW_GONE: u32 = 0x008d_ce40;
+
+/// The HUD's part, and how far below its place in the layout it is drawn: on a higher screen
+/// than the size's own, by as much (so that it is at the bottom). The game keeps it at its place
+/// in the layout, since what it makes in the HUD later it places from the layout's stock screen
+/// coordinates; it is only drawn lower, the pointer over it is moved up by as much, and the
+/// game's hit test does not find it for a pointer over the world where it would be in the
+/// layout ([`dialogs`]).
+pub struct Hud {
+    pub part: u32,
+    pub down: i32,
+}
+
+pub static HUD: Global<Hud> = Global::new(Hud { part: 0, down: 0 });
+
+/// How a piece is drawn wider.
+#[derive(Clone, Copy)]
+enum How {
+    /// Its middle repeated (the planks).
+    Middles,
+    /// One column stretched between its halves (the rail's flat piece, a moulding whose shading
+    /// changes along it, so that any slice repeated shows its joints).
+    Column,
+    /// Its pattern repeated between its halves (the balustrade: its right end then meets the
+    /// rail's rising piece, whose posts continue its own).
+    Pattern,
+}
+
+/// The bar as arranged. The game sets some widths and places back when a panel opens, so they
+/// are kept here.
+struct Bar {
+    /// 0: none.
+    window: u32,
+    /// How far its right part moved.
+    moved: i32,
+    /// The pieces that fill its new width: the window, the width of its picture and how.
+    tiles: Vec<(u32, u32, How)>,
+    /// Windows and the widths they keep.
+    widths: Vec<(u32, u32)>,
+    /// Windows and the places (x) they keep.
+    places: Vec<(u32, u32)>,
+    /// What arranging changed, to be put back when the shape changes: windows, their places (x)
+    /// and widths.
+    undo: Vec<(u32, u32, u32)>,
+    /// The game hides it behind a panel that on a wider bar does not cover it.
+    balustrade: u32,
+}
+
+impl Bar {
+    const NONE: Bar = Bar {
+        window: 0,
+        moved: 0,
+        tiles: Vec::new(),
+        widths: Vec::new(),
+        places: Vec::new(),
+        undo: Vec::new(),
+        balustrade: 0,
+    };
+
+    fn remember(&mut self, w: u32) {
+        if self.undo.iter().all(|u| u.0 != w) {
+            self.undo.push((w, ld32(w + W_PLACE), ld32(w + W_WIDTH)));
+        }
+    }
+
+    fn widen(&mut self, w: u32, by: u32) {
+        self.remember(w);
+        st32(w + W_WIDTH, ld32(w + W_WIDTH).wrapping_add(by));
+    }
+
+    /// Wider, and kept so.
+    fn widen_for_good(&mut self, w: u32, by: u32) {
+        self.widen(w, by);
+        self.widths.push((w, ld32(w + W_WIDTH)));
+    }
+
+    fn forget(&mut self, w: u32) {
+        self.undo.retain(|u| u.0 != w);
+        self.tiles.retain(|t| t.0 != w);
+        self.widths.retain(|k| k.0 != w);
+        self.places.retain(|k| k.0 != w);
+        if self.balustrade == w {
+            self.balustrade = 0;
+        }
+    }
+}
+
+static BAR: Global<Bar> = Global::new(Bar::NONE);
+
+/// The bar arranged, if one is.
+pub fn bar() -> Option<u32> {
+    let bar = BAR.get().window;
+    (bar != 0).then_some(bar)
+}
+
+/// A window's rectangle and its children's from their places.
+pub fn place(w: u32) {
+    let within = parent(w);
+    for at in [0, 4] {
+        let origin = if within != 0 {
+            ld32(within + W_RECT + at)
+        } else {
+            0
+        };
+        st32(w + W_RECT + at, ld32(w + W_PLACE + at).wrapping_add(origin));
+    }
+    children(w).for_each(place);
+}
+
+/// Nothing kept of the bar: it is laid out again when next drawn.
+fn forget_bar() {
+    *BAR.get() = Bar::NONE;
+    dialogs::forget_desktop();
+}
+
+/// The bar as the game laid it out, for a screen of another width.
+pub fn unarrange() {
+    let Some(window) = bar() else {
+        return;
+    };
+    for &(w, x, width) in &BAR.get().undo {
+        st32(w + W_PLACE, x);
+        st32(w + W_WIDTH, width);
+    }
+    place(window);
+    forget_bar();
+}
+
+/// The size and the own width of the game screen being laid out, if it is not of the size's own.
+fn laid_out(c: &Cpu) -> Option<((u32, u32), (u32, u32))> {
+    let screen = (ld32(local(c, LAYOUT_W)), ld32(local(c, LAYOUT_H)));
+    slot_of(screen).map(|s| (screen, STOCK[s]))
+}
+
+fn resize_to(c: &mut Cpu, win: u32, w: u32, h: u32) {
+    if ld32(win + W_HEIGHT) != h {
+        preserving(c, |c| {
+            st32(win + W_WIDTH, w);
+            st32(win + W_HEIGHT, h);
+            call_method(c, win, RESIZE, &[w, h]);
+        });
+    }
+}
+
+/// A window and the windows in it that are as wide (the world's window and its view), at w x h.
+fn resize_tree(c: &mut Cpu, win: u32, w: u32, h: u32, depth: u32) {
+    resize_to(c, win, w, h);
+    if depth < 4 {
+        for k in children(win) {
+            if ld32(k + W_WIDTH) == w {
+                resize_tree(c, k, w, h, depth + 1);
+            }
+        }
+    }
+}
+
+/// The world's part is the whole height, and the world's view in it as high; after the screen
+/// changes size while playing, the view keeps its height (the part's resize does not reach it),
+/// which leaves the rows below it black. They are resized.
+fn keep_world_high(c: &mut Cpu) {
+    let &Hud { part, down } = &*HUD.get();
+    if part == 0 || down == 0 {
+        return;
+    }
+    let root = parent(part);
+    if root != 0 && root + ROOT_HUD == part {
+        let (w, h) = (ld32(root + W_WIDTH), ld32(root + W_HEIGHT));
+        resize_tree(c, root + ROOT_WORLD, w, h, 0);
+    }
+}
+
+/// The bar laid out for the size's own width, on a wider screen: its right part (from the
+/// rail's right end, the wheel and what is beside it) moves to the right edge, and with it the
+/// rail's middle, which already rises towards the wheel (repeated, it would make steps); the
+/// rail's flat left piece, the balustrade behind the panels and the planks at the bottom are
+/// drawn as often as the width needs; the panels between the balusters stay at the left, as the
+/// game puts them; the status line (in the planks) is as wide as the planks, so that it stays
+/// centred.
+fn arrange(window: u32) {
+    let part = parent(window);
+    let root = if part != 0 { parent(part) } else { 0 };
+    if root == 0 {
+        return;
+    }
+    let screen = (ld32(root + W_WIDTH), ld32(root + W_HEIGHT));
+    let Some(own) = slot_of(screen).map(|s| STOCK[s].0) else {
+        return;
+    };
+    if screen.0 < own || ld32(window + W_WIDTH) != own {
+        return;
+    }
+    let by = screen.0 - own;
+    // The rail's right end: from there on, the right part.
+    let rail_end = children(window).filter(|k| ld32(k + W_NAME) == name(b"bar0"));
+    let right = match rail_end.last().map(|k| int(k + W_PLACE)) {
+        Some(x) if x >= 0 => x,
+        _ => return,
+    };
+    let bar = BAR.get();
+    *bar = Bar::NONE;
+    for k in children(window) {
+        let named = ld32(k + W_NAME);
+        let how = match &named.to_be_bytes() {
+            b"bal0" => Some(How::Column),
+            b"bak0" => Some(How::Pattern),
+            b"bott" | b"bot0" => Some(How::Middles),
+            _ => None,
+        };
+        let x = int(k + W_PLACE);
+        if let Some(how) = how {
+            bar.tiles.push((k, ld32(k + W_WIDTH), how));
+            bar.widen_for_good(k, by);
+            if named == name(b"bak0") {
+                bar.balustrade = k;
+            }
+            if named == name(b"bott") {
+                children(k).for_each(|t| bar.widen_for_good(t, by));
+            }
+        } else if named == name(b"_deb") {
+            // The panels stay where the game puts them: what they hold is placed from the stock
+            // layout when they open.
+        } else if x >= right || named == name(b"bac0") {
+            bar.remember(k);
+            let x = (x as u32).wrapping_add(by);
+            st32(k + W_PLACE, x);
+            bar.places.push((k, x));
+        }
+    }
+    bar.widen(part, screen.0.wrapping_sub(ld32(part + W_WIDTH)));
+    bar.widen(window, by);
+    place(window);
+    bar.window = window;
+    bar.moved = by as i32;
+}
+
+/// The game places what it opens later in a piece (the scales' detailed display) at the piece's
+/// place in the stock layout, relative to where the piece is now: by as much as the piece moved
+/// too far left, where no stock layout puts anything. Such a window moves back by that much when
+/// its parent is drawn (outside, it would not be drawn itself).
+fn fix_place(w: u32) {
+    let bar = BAR.get();
+    if bar.window == 0 || w == bar.window {
+        return;
+    }
+    // The bar's child this window is in: the panels did not move.
+    let piece = with_parents(w).take(16).find(|&k| parent(k) == bar.window);
+    if piece.is_none_or(|k| k == w || ld32(k + W_NAME) == name(b"_deb")) {
+        return;
+    }
+    let (x, by) = (int(w + W_PLACE), bar.moved);
+    if by > 8 && x < -by / 2 && x + by >= -16 {
+        st32(w + W_PLACE, (x + by) as u32);
+        place(w);
+    }
+}
+
+// ---- pieces drawn wider ----
+
+/// The pixels at a picture's end that show as a seam.
+const TILE_EDGE: u32 = 6;
+
+/// A part of a piece's picture, while the piece is drawn once more further right.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Copy {
+    /// Where, from the piece's left.
+    at: u32,
+    /// The columns taken from the picture.
+    from: u32,
+    width: u32,
+    /// The one column is stretched this wide, and is the most typical one within a range.
+    stretch: Option<(u32, u32)>,
+    /// The pattern is drawn this wide.
+    widen: u32,
+}
+
+static COPY: Global<Option<Copy>> = Global::new(None);
+
+/// The draws that fill a piece `total` wide with its picture, `piece` wide. `gap` is the part of
+/// what lies between the picture's halves that is to be drawn, from the piece's left.
+fn copies(how: How, piece: u32, total: u32, gap: std::ops::Range<i32>) -> Vec<Copy> {
+    let half = piece / 2;
+    match how {
+        // DirectDraw widens it.
+        How::Pattern => vec![Copy {
+            width: piece,
+            widen: total,
+            ..Copy::default()
+        }],
+        // The right half at the right end; between them a column of the middle.
+        How::Column => {
+            let left = Copy {
+                width: half,
+                ..Copy::default()
+            };
+            let middle = Copy {
+                at: gap.start as u32,
+                from: half,
+                width: 1,
+                stretch: Some((gap.len() as u32, piece / 4)),
+                widen: 0,
+            };
+            let right = Copy {
+                at: total - piece + half,
+                from: half,
+                width: piece - half,
+                ..Copy::default()
+            };
+            let all = [left, middle, right].into_iter();
+            all.filter(|c| c.stretch.is_none() || !gap.is_empty())
+                .collect()
+        }
+        // The picture whole, then its middle (but its edges) as often as the gap needs, each
+        // copy where the last one's ends. None goes beyond the window: the width given replaces
+        // the game's, which was cut to it.
+        How::Middles => {
+            let middle = piece - 2 * TILE_EDGE;
+            let whole = Copy {
+                width: piece,
+                ..Copy::default()
+            };
+            let more = (piece - TILE_EDGE..total).step_by(middle as usize);
+            let more = more.map(|at| Copy {
+                at,
+                from: TILE_EDGE,
+                width: middle.min(total - at),
+                ..Copy::default()
+            });
+            std::iter::once(whole).chain(more).collect()
+        }
+    }
+}
+
+guest_fns! {
+    /// At the HUD part's resize: the size's own width.
+    fn hud_size(c) {
+        let part = c.r[ECX];
+        let hud = HUD.get();
+        *hud = Hud { part, down: 0 };
+        if let Some((screen, own)) = laid_out(c) {
+            hud.down = (screen.1 - own.1) as i32;
+            st32(c.r[ESP], own.0);
+            st32(part + W_WIDTH, own.0);
+        }
+    }
+
+    /// At the world part's resize: the whole height.
+    fn world_size(c) {
+        if let Some((screen, _)) = laid_out(c) {
+            st32(c.r[ESP] + 4, screen.1);
+            st32(c.r[ECX] + W_HEIGHT, screen.1);
+        }
+    }
+
+    /// What is kept of the window, or of the windows in it, is forgotten: on starting a game the
+    /// game screen goes, and its memory is reused.
+    fn window_gone(c) {
+        let w = c.r[ECX];
+        let holds = |of: u32| with_parents(of).take(16).any(|k| k == w);
+        if let Some(bar) = bar() {
+            if holds(bar) {
+                forget_bar();
+            } else {
+                BAR.get().forget(w);
+            }
+        }
+        if holds(HUD.get().part) {
+            *HUD.get() = Hud { part: 0, down: 0 };
+            dialogs::hud_gone();
+        }
+        dialogs::window_gone(w);
+        original(c, WINDOW_GONE);
+    }
+
+    fn bar_draw(c) {
+        let window = c.r[ECX];
+        keep_world_high(c);
+        arrange(window);
+        let bar = BAR.get();
+        if window == bar.window {
+            for &(w, width) in &bar.widths {
+                st32(w + W_WIDTH, width);
+            }
+            for &(w, x) in &bar.places {
+                if ld32(w + W_PLACE) != x {
+                    st32(w + W_PLACE, x);
+                    place(w);
+                }
+            }
+            if bar.balustrade != 0 {
+                st8(bar.balustrade + W_SHOWN, 1);
+            }
+        }
+        original(c, BAR_DRAW);
+    }
+
+    /// While a piece is drawn again further right, its picture moves with it, and only a part of
+    /// it is drawn.
+    fn picture_draw(c) {
+        if let Some(copy) = *COPY.get() {
+            let esp = c.r[ESP];
+            st32(esp + 8, ld32(esp + 8).wrapping_add(copy.at));
+            st32(esp + 16, copy.width);
+            st32(esp + 24, ld32(esp + 24).wrapping_add(copy.from));
+            if let Some((width, range)) = copy.stretch {
+                rc_ddraw_stretch_next(width, range);
+            }
+            if copy.widen != 0 {
+                rc_ddraw_widen_next(copy.widen);
+            }
+        }
+        original(c, PICTURE_DRAW);
+        rc_ddraw_stretch_next(0, 0);
+        rc_ddraw_widen_next(0);
+    }
+
+    /// A piece to fill is drawn once for each part of its new width.
+    fn image_draw(c) {
+        let w = c.r[ECX];
+        if bar().is_some() && parent(w) == 0 {
+            dialogs::see_desktop(w);
+        }
+        children(w).for_each(fix_place);
+        let tile = BAR.get().tiles.iter().find(|t| t.0 == w).copied();
+        let total = ld32(w + W_WIDTH);
+        let Some((_, piece, how)) = tile.filter(|t| t.1 > 8 * TILE_EDGE && t.1 < total) else {
+            return original(c, IMAGE_DRAW);
+        };
+        let esp = c.r[ESP];
+        let entry = [ld32(esp), ld32(esp + 4), ld32(esp + 8)];
+        // The part of the gap within this drawing's clip.
+        let (left, clip) = (int(w + W_RECT), entry[2]);
+        let start = (piece / 2) as i32;
+        let end = start + (total - piece) as i32;
+        let gap = start.max(int(clip) - left)..end.min(int(clip + 8) - left);
+        for copy in copies(how, piece, total, gap) {
+            // Entered anew, with what the last draw took off the stack.
+            c.r[ESP] = esp;
+            for (at, v) in (esp..).step_by(4).zip(entry) {
+                st32(at, v);
+            }
+            c.r[ECX] = w;
+            *COPY.get() = Some(copy);
+            original(c, IMAGE_DRAW);
+        }
+        *COPY.get() = None;
+    }
+}
+
+pub fn register() {
+    on_point(HUD_SIZE, hud_size);
+    on_point(WORLD_SIZE, world_size);
+    hook(BAR_DRAW, bar_draw);
+    hook(IMAGE_DRAW, image_draw);
+    hook(PICTURE_DRAW, picture_draw);
+    hook(WINDOW_GONE, window_gone);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The draws leave no column of the piece out.
+    fn covered(how: How, piece: u32, total: u32) {
+        let gap = (piece / 2) as i32..(piece / 2 + total - piece) as i32;
+        let mut end = 0;
+        for c in copies(how, piece, total, gap) {
+            assert!(c.at <= end, "{c:?}");
+            end = c.at + c.stretch.map_or(c.width.max(c.widen), |s| s.0);
+        }
+        assert_eq!(end, total);
+    }
+
+    #[test]
+    fn copies_fill_the_piece() {
+        for how in [How::Middles, How::Column, How::Pattern] {
+            covered(how, 301, 1200);
+            covered(how, 800, 804);
+        }
+    }
+
+    #[test]
+    fn a_gap_outside_the_clip_is_not_drawn() {
+        let clip_right = 20;
+        assert_eq!(copies(How::Column, 100, 300, 50..clip_right).len(), 2);
+    }
+}
