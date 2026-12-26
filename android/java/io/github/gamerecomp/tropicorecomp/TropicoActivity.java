@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package io.github.gamerecomp.tropico1recomp;
+package io.github.gamerecomp.tropicorecomp;
 
 import android.os.Build;
 import android.os.Bundle;
