@@ -93,6 +93,14 @@ pub fn settings_rows(ui: &mut egui::Ui) {
                 });
             ui.end_row();
 
+            ui.label(tr("Interface size", "Größe der Bedienung"));
+            ui.horizontal(|ui| {
+                for size in [100, 90, 80, 70, 60, 50] {
+                    ui.selectable_value(&mut d.interface, size, format!("{size} %"));
+                }
+            });
+            ui.end_row();
+
             ui.label(tr("Scaling", "Skalierung"));
             egui::ComboBox::from_id_salt("filter")
                 .selected_text(filter_label(d.filter))

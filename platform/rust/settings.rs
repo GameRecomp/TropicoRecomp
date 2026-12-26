@@ -25,6 +25,9 @@ pub struct Display {
     pub max_fps: i32,
     /// The window's or screen's size is divided by this, in tenths.
     pub game_scale: i32,
+    /// The size of the game's own interface (panel, menus, texts), in hundredths of the largest
+    /// that fits: 50 to 100. A smaller one leaves more of the world to see.
+    pub interface: i32,
     /// The mouse pointer is the system's, not one the game draws.
     pub hardware_cursor: bool,
     /// A gamepad moves the pointer and clicks.
@@ -49,6 +52,7 @@ impl Default for Display {
             game_h: 0,
             max_fps: 0,
             game_scale: 10,
+            interface: 100,
             hardware_cursor: true,
             gamepad: true,
             overlay: 0,
@@ -103,6 +107,12 @@ pub fn set(d: &mut Display, key: &str, value: &str) {
         }
         // an older settings.ini: now `window x1.5`
         "game_scale" => d.game_scale = scale_tenths(value),
+        "interface" => {
+            d.interface = match number(value) {
+                0 => 100,
+                n => n.clamp(50, 100),
+            };
+        }
         "hardware_cursor" => d.hardware_cursor = yes(value),
         "show_fps" => {
             d.overlay = if value == "extended" {
@@ -163,6 +173,7 @@ pub fn display_store() {
         s.saved.fullscreen = now.fullscreen;
         (s.saved.game_w, s.saved.game_h, s.saved.game_scale) =
             (now.game_w, now.game_h, now.game_scale);
+        s.saved.interface = now.interface;
         write(s);
     }
 }
@@ -218,6 +229,7 @@ pub fn display_load(user_dir: Option<&Path>) {
         ("RC_RESOLUTION", "resolution"),
         ("RC_FPS", "fps"),
         ("RC_GAME_SCALE", "game_scale"),
+        ("RC_INTERFACE", "interface"),
         ("RC_HARDWARE_CURSOR", "hardware_cursor"),
         ("RC_SHOW_FPS", "show_fps"),
         ("RC_SKIP_INTRO", "skip_intro"),
