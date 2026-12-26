@@ -14,18 +14,25 @@
 mod sem;
 
 use iced_x86::{Decoder, DecoderOptions, Formatter, Instruction, IntelFormatter};
-use rc_discover::{CodeMap, Flow, Function};
+use rc_discover::{CodeMap, Flow, Function, Image};
 use rc_ir as ir;
-use rc_pe::Image;
 
 pub use sem::lift_insn;
 
 /// Lift one function of the code map.
 pub fn lift_function(image: &Image, map: &CodeMap, f: &Function) -> ir::Function {
+    lift_entry(image, map, f, f.entry.0)
+}
+
+/// Lift the body of `f` as a function entered at `entry`: `f`'s own entry, or a
+/// label inside it (an address the program takes as a value, such as an SEH
+/// handler), which then gets a C function of its own. Execution starts at
+/// `entry` even when the body has code below it.
+pub fn lift_entry(image: &Image, map: &CodeMap, f: &Function, entry: u32) -> ir::Function {
     let mut fmt = IntelFormatter::new();
     let mut insns = Vec::with_capacity(f.body.len());
     let mut labels = std::collections::BTreeSet::new();
-    labels.insert(f.addr);
+    labels.insert(entry);
     for &a in &f.body {
         let Some(info) = map.insns.get(&a) else {
             continue;
@@ -33,10 +40,8 @@ pub fn lift_function(image: &Image, map: &CodeMap, f: &Function) -> ir::Function
         let ins = decode(image, a, info.len);
         let table = match info.flow {
             Flow::JumpTable => map
-                .jump_tables
-                .iter()
-                .find(|t| t.jump == a)
-                .map(|t| t.targets.clone()),
+                .jump_table(a)
+                .map(|t| t.targets.iter().map(|v| v.0).collect::<Vec<u32>>()),
             _ => None,
         };
         let mut text = String::new();
@@ -57,15 +62,50 @@ pub fn lift_function(image: &Image, map: &CodeMap, f: &Function) -> ir::Function
         insns.push(li);
     }
     ir::Function {
-        addr: f.addr,
+        addr: entry,
         insns,
         labels: labels.into_iter().collect(),
     }
 }
 
+/// Turn the conditional jumps of `f` that follow their comparison into comparisons of their
+/// own, so that the flags are computed only where something else reads them. Run it after the
+/// patches: a jump with a patch point keeps reading the flags, which the patch may set.
+pub fn fuse_compares(image: &Image, f: &mut ir::Function) {
+    let labels = &f.labels;
+    let mut at = 1;
+    while at < f.insns.len() {
+        let (before, rest) = f.insns.split_at_mut(at);
+        at += 1;
+        let (Some(set), Some(jcc)) = (before.last(), rest.first_mut()) else {
+            continue;
+        };
+        if set.next() != jcc.addr
+            || !matches!(set.term, ir::Term::Next)
+            || !jcc.stmts.is_empty()
+            || labels.binary_search(&jcc.addr).is_ok()
+        {
+            continue;
+        }
+        let ir::Term::Branch(cond, _) = &mut jcc.term else {
+            continue;
+        };
+        let fused = sem::fused_condition(
+            &decode(image, set.addr, set.len),
+            &decode(image, jcc.addr, jcc.len),
+        );
+        if let Some((stmts, fused)) = fused {
+            jcc.stmts = stmts;
+            *cond = fused;
+        }
+    }
+}
+
 /// Decode the instruction at `va`.
 pub fn decode(image: &Image, va: u32, len: u8) -> Instruction {
-    let bytes = image.slice(va, usize::from(len)).unwrap_or(&[]);
+    let bytes = image
+        .tail(va)
+        .map_or(&[][..], |t| &t[..t.len().min(usize::from(len))]);
     let mut d = Decoder::with_ip(32, bytes, u64::from(va), DecoderOptions::NONE);
     d.decode()
 }

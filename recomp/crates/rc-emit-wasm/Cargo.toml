@@ -3,7 +3,7 @@
 name = "rc-emit-wasm"
 description = "IR to a WebAssembly module that runs on the runtime built with Emscripten (playing in a browser)"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 rust-version.workspace = true
 
