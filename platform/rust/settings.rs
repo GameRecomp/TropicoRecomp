@@ -174,6 +174,7 @@ pub fn display_store() {
         (s.saved.game_w, s.saved.game_h, s.saved.game_scale) =
             (now.game_w, now.game_h, now.game_scale);
         s.saved.interface = now.interface;
+        s.saved.filter = now.filter;
         write(s);
     }
 }

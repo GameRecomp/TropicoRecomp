@@ -167,18 +167,22 @@ unsafe extern "C" fn traced(c: *mut Cpu) {
     };
     let sp = (*c).r[ESP];
     let a = |k: u32| mem::ld32(sp + 4 * k);
-    eprintln!(
-        "[import] {dll}!{name}({:#x}, {:#x}, {:#x}, {:#x}) from {:#010x}",
+    // Standard error is not buffered: each line in one write, since there are millions.
+    let line = |text: String| {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes());
+    };
+    line(format!(
+        "[import] {dll}!{name}({:#x}, {:#x}, {:#x}, {:#x}) from {:#010x}\n",
         a(1),
         a(2),
         a(3),
         a(4),
         a(0)
-    );
+    ));
     if let Some(f) = f {
         f(c);
     }
-    eprintln!("[import]   = {:#x}", (*c).r[EAX]);
+    line(format!("[import]   = {:#x}\n", (*c).r[EAX]));
 }
 
 /// Call a guest stdcall function from the host: push the arguments, call, and return EAX.
