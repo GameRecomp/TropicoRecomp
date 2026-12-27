@@ -14,6 +14,7 @@
   Tropico's ground and sprites are drawn by our own code, to the same pixels. Tropico 2's world stays on the graphics
   card while the map scrolls, in fewer draw calls. Translated code computes fewer flags. Not measured on other systems, with
   a real graphics card, or in a large late game. Games are translated again at their next start.
+- **Fixed in Tropico 2**: sand, grass and water met in hard, jagged tiles; the borders are soft now, as the game means them.
 
 ## 1.0.0 (2026-12-27)
 

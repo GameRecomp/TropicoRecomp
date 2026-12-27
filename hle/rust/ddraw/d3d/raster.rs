@@ -207,7 +207,7 @@ impl Texture {
 }
 
 #[inline(always)]
-fn mul8(a: i32, b: i32) -> i32 {
+pub fn mul8(a: i32, b: i32) -> i32 {
     (a * b + 127) / 255
 }
 
@@ -476,11 +476,10 @@ impl State {
         }
     }
 
-    /// The first stage and its texture, and the alpha (0 to 255) the second multiplies by: for a
-    /// texture whose alpha is multiplied by a second one's, where all corners read that at the
-    /// same place. Tropico 2 draws the ground's transitions so, with vertices that have one set
-    /// of coordinates only: its second stage reads at (0, 0).
-    pub fn masked(&self, triangles: &[[Vertex; 3]]) -> Option<(&Stage, &Texture, i32)> {
+    /// The first stage's texture and the second's, which is a mask: only its alpha counts, and
+    /// it is read at the same places as the first. Tropico 2 draws the soft borders between
+    /// kinds of ground so.
+    pub fn masked(&self, triangles: &[[Vertex; 3]]) -> Option<(&Texture, &Texture)> {
         let [Some(g), Some(m)] = &self.stages else {
             return None;
         };
@@ -499,19 +498,10 @@ impl State {
             && m.alpha_op == 4
             && args(m.alpha_args) == (1, 2);
         let (texture, mask) = (g.texture.as_ref()?, m.texture.as_ref()?);
-        let first = triangles.first()?;
-        let at = (first[0].u[1], first[0].v[1]);
-        let still = common && triangles.iter().flatten().all(|v| (v.u[1], v.v[1]) == at);
-        still.then(|| (g, texture, mask.sample(at.0, at.1)[3]))
-    }
-
-    /// Whether these triangles leave every pixel as it is, being transparent all over.
-    pub fn transparent(&self, triangles: &[[Vertex; 3]]) -> bool {
-        self.blend == Some((5, 6))
-            && self.z.is_none()
-            && self
-                .masked(triangles)
-                .is_some_and(|(_, _, alpha)| alpha == 0)
+        let of = |t: &Texture| (t.pixels.w, t.pixels.h, t.au, t.av, t.linear);
+        let alike = of(texture) == of(mask) && mask.key.is_none();
+        let together = |v: &Vertex| (v.u[0], v.v[0]) == (v.u[1], v.v[1]);
+        (common && alike && triangles.iter().flatten().all(together)).then_some((texture, mask))
     }
 
     /// The colour of a fragment through the texture stages.

@@ -2,17 +2,20 @@
 //! Drawing with the graphics hardware.
 //!
 //! A queue the hardware can draw as the rasteriser would (one texture, sampled by points, wrapped
-//! or clamped, times the vertex colour or not, perhaps with a second's alpha that is the same all
-//! over, blended by alpha or not, into RGB565, with the same vertices) is drawn there, into the
-//! target's picture on the hardware, and stays there: the target's pixels become [`WORLD_KEY`],
+//! or clamped, times the vertex colour or not, perhaps with a second one as its mask, blended by
+//! alpha or not, into RGB565, with the same vertices) is drawn there, into the target's picture
+//! on the hardware, and stays there: the target's pixels become [`WORLD_KEY`],
 //! which show that picture when the frame is shown, and what is copied or written onto them later
 //! (the game's 2D interface) lies over it. Nothing comes back, unless something needs the pixels
-//! whole ([`resolve`]). The textures are kept there, made anew when their texels have changed.
+//! whole ([`resolve`]). The textures are kept there, made anew when their texels have changed;
+//! one with a mask is put together with it, as both are read at the same places.
 //! Differences from the rasteriser are in rounding only.
+
+use std::collections::BTreeMap;
 
 use super::format::EXPAND;
 use super::queue::{Draw, Queue};
-use super::raster::{culled, edge, AlphaFrom, ColourFrom, Texture, CLAMP};
+use super::raster::{culled, edge, mul8, AlphaFrom, ColourFrom, Texture, CLAMP};
 use super::{surface, with_surface};
 use crate::api::{bytes, Global};
 use crate::ddraw::blit::{sum_of, Surface, WORLD_KEY};
@@ -22,17 +25,31 @@ use rc_platform::{self as platform, parallel, Vertex as GpuVertex};
 /// hardware is drawn here (a menu's few quads).
 const LEAST_PIXELS: f32 = 200_000.0;
 
+/// Where a texture's alpha is from on the hardware.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Alpha {
+    Texels,
+    /// Opaque but where colour-keyed.
+    Opaque,
+    /// The texels', times that of a mask: the texture of this surface object.
+    Masked(usize),
+}
+
 /// A texture kept on the hardware, and what it was made of.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Made {
+    address: [u32; 2],
+    size: (i32, i32),
+    key: Option<u32>,
+    /// Of the texels.
+    sum: [u64; 2],
+}
+
 #[derive(Clone, Copy, Default)]
 struct Kept {
     /// The platform's, 0 for none.
     id: u32,
-    address: u32,
-    w: i32,
-    h: i32,
-    key: Option<u32>,
-    /// Of the texels.
-    sum: u64,
+    made: Made,
     /// The queue they were last found the same in.
     checked: u32,
 }
@@ -40,8 +57,8 @@ struct Kept {
 struct Hardware {
     /// Queues drawn there, counted.
     queues: u32,
-    /// Two for each surface object: alpha from the texture, and opaque but where colour-keyed.
-    textures: Vec<Kept>,
+    /// By surface object.
+    textures: BTreeMap<(usize, Alpha), Kept>,
     /// A picture's pixels on their way there or back.
     argb: Vec<u32>,
     corners: Vec<GpuVertex>,
@@ -49,7 +66,7 @@ struct Hardware {
 
 static HARDWARE: Global<Hardware> = Global::new(Hardware {
     queues: 0,
-    textures: Vec::new(),
+    textures: BTreeMap::new(),
     argb: Vec::new(),
     corners: Vec::new(),
 });
@@ -65,27 +82,33 @@ fn texel_sum(t: &Texture) -> u64 {
     sum_of((0..t.pixels.h).map(|y| row_of(t, y)))
 }
 
-/// The texture on the hardware (alpha from the texels, or only where colour-keyed): 0 if there
-/// is none.
-fn texture_of(hw: &mut Hardware, t: &Texture, opaque: bool) -> u32 {
+/// A plan's texture on the hardware: 0 if there is none.
+fn texture_of(hw: &mut Hardware, plan: &Plan) -> u32 {
+    let (t, mask) = (plan.texture, plan.mask);
+    let alpha = match mask {
+        Some(m) => Alpha::Masked(m.object),
+        None if plan.opaque => Alpha::Opaque,
+        None => Alpha::Texels,
+    };
+    let kept = hw.textures.entry((t.object, alpha)).or_default();
+    let (w, h) = (t.pixels.w, t.pixels.h);
+    let mut made = Made {
+        address: [t.address, mask.map_or(0, |m| m.address)],
+        size: (w, h),
+        key: t.key,
+        sum: kept.made.sum,
+    };
+    if kept.id != 0 && kept.checked == hw.queues && kept.made == made {
+        return kept.id;
+    }
+    kept.checked = hw.queues;
+    made.sum = [texel_sum(t), mask.map_or(0, texel_sum)];
+    if kept.id != 0 && kept.made == made {
+        return kept.id;
+    }
     let Some(texels) = t.texels else {
         return 0;
     };
-    let slot = t.object * 2 + usize::from(opaque);
-    if slot >= hw.textures.len() {
-        hw.textures.resize(slot + 1, Kept::default());
-    }
-    let kept = &mut hw.textures[slot];
-    let (w, h) = (t.pixels.w, t.pixels.h);
-    let same = kept.id != 0 && (kept.address, kept.w, kept.h, kept.key) == (t.address, w, h, t.key);
-    if same && kept.checked == hw.queues {
-        return kept.id;
-    }
-    let sum = texel_sum(t);
-    if same && kept.sum == sum {
-        kept.checked = hw.queues;
-        return kept.id;
-    }
     platform::gpu_free(kept.id);
     let mut argb = Vec::with_capacity(w as usize * h as usize);
     for y in 0..h {
@@ -95,18 +118,19 @@ fn texture_of(hw: &mut Hardware, t: &Texture, opaque: bool) -> u32 {
                 return 0;
             }
             let [r, g, b, a] = texels[usize::from(raw)].to_le_bytes();
-            u32::from_le_bytes([b, g, r, if opaque { 255 } else { a }])
+            u32::from_le_bytes([b, g, r, if plan.opaque { 255 } else { a }])
         }));
+        if let Some((m, texels)) = mask.and_then(|m| Some((m, m.texels?))) {
+            let row = &mut argb[(y * w) as usize..];
+            for (c, &raw) in row.iter_mut().zip(row_of(m, y).as_chunks::<2>().0) {
+                let mask = texels[usize::from(u16::from_le_bytes(raw))] >> 24;
+                let a = mul8((*c >> 24) as i32, mask as i32) as u32;
+                *c = *c & 0xff_ffff | a << 24;
+            }
+        }
     }
-    *kept = Kept {
-        id: platform::gpu_texture(&argb, w, h, w as usize),
-        address: t.address,
-        w,
-        h,
-        key: t.key,
-        sum,
-        checked: hw.queues,
-    };
+    kept.id = platform::gpu_texture(&argb, w, h, w as usize);
+    kept.made = made;
     kept.id
 }
 
@@ -118,8 +142,8 @@ struct Plan<'a> {
     /// Whether the vertices' colour and alpha count, or white and opaque.
     colour: bool,
     alpha: bool,
-    /// What the alpha is multiplied by besides, 0 to 1.
-    fade: f32,
+    /// What the texture's alpha is multiplied by.
+    mask: Option<&'a Texture>,
 }
 
 /// Whether, and how, the hardware draws a draw as the rasteriser would.
@@ -130,13 +154,14 @@ fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
         return None;
     }
     let blended = s.blend.is_some();
-    let (texture, colour, alpha, fade) = if let Some((stage, texture)) = s.only_texture() {
+    let (texture, colour, alpha, mask) = if let Some((stage, texture)) = s.only_texture() {
         // An unblended draw may have other alphas than the common.
-        (texture, stage.colour_from()?, stage.alpha_from(), 1.0)
+        (texture, stage.colour_from()?, stage.alpha_from(), None)
     } else {
-        let (_, texture, alpha) = s.masked(&queue.triangles[d.triangles.clone()])?;
+        let (texture, mask) = s.masked(&queue.triangles[d.triangles.clone()])?;
+        mask.texels?;
         let both = (ColourFrom::Both, Some(AlphaFrom::Both));
-        (texture, both.0, both.1, alpha as f32 / 255.0)
+        (texture, both.0, both.1, Some(mask))
     };
     if texture.texels.is_none() || texture.linear {
         return None;
@@ -154,7 +179,7 @@ fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
         opaque: !blended || alpha == Some(AlphaFrom::Vertex),
         colour: colour == ColourFrom::Both,
         alpha: blended && matches!(alpha, Some(AlphaFrom::Vertex | AlphaFrom::Both)),
-        fade: if blended { fade } else { 1.0 },
+        mask: mask.filter(|_| blended),
     })
 }
 
@@ -310,7 +335,7 @@ fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw, batch: &mut Batch) {
         return;
     }
     let next = Batch {
-        texture: texture_of(hw, plan.texture, plan.opaque),
+        texture: texture_of(hw, &plan),
         wrap: (plan.texture.au != CLAMP, plan.texture.av != CLAMP),
         clip: (x0, y0, x1 - x0, y1 - y0),
     };
@@ -338,7 +363,7 @@ fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw, batch: &mut Batch) {
                 r,
                 g,
                 b,
-                a: if plan.alpha { a * plan.fade } else { 1.0 },
+                a: if plan.alpha { a } else { 1.0 },
                 u: v.u[0],
                 v: v.v[0],
             });

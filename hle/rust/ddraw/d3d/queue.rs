@@ -195,16 +195,14 @@ impl Device {
 }
 
 impl Draw {
-    /// Whether it can change a pixel: any of its triangles reaches into its clip rectangle, and
-    /// is not transparent.
+    /// Whether it can change a pixel: any of its triangles reaches into its clip rectangle.
     fn shows(&self, triangles: &[[Vertex; 3]]) -> bool {
         let triangles = &triangles[self.triangles.clone()];
         let [x0, y0, x1, y1] = self.state.clip().map(|v| v as f32);
-        let within = triangles.iter().any(|t| {
+        triangles.iter().any(|t| {
             let [left, top, right, bottom] = bounds(t);
             right >= x0 && left < x1 && bottom >= y0 && top < y1
-        });
-        within && !self.state.transparent(triangles)
+        })
     }
 }
 

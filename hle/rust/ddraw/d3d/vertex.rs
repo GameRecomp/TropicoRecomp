@@ -97,8 +97,11 @@ impl Layout {
         let colour = self.diffuse.map_or(u32::MAX, |at| ld32(a.wrapping_add(at)));
         v.diffuse = super::format::from_argb(colour).map(|c| c as f32);
         for t in 0..2 {
-            let set = d.stages[t][11] & 7;
-            if set < self.textures {
+            // A set the vertices do not have is read as their last one. Tropico 2 counts on it: it
+            // draws the soft borders between kinds of ground with a mask as the second texture
+            // and one set of coordinates, and never says which set the mask is to use.
+            if let Some(last) = self.textures.checked_sub(1) {
+                let set = (d.stages[t][11] & 7).min(last);
                 let at = a.wrapping_add(self.texture[set as usize]);
                 v.u[t] = ldf(at);
                 v.v[t] = ldf(at.wrapping_add(4));
