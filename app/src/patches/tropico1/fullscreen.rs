@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The full screen check box of the options page is the host's full screen (the setting
-//! `fullscreen`: the window, the page in a browser; always on Android, where the box stays
+//! `fullscreen`: the window, the page in a browser; always on a phone, where the box stays
 //! ticked).
 //!
 //! The game's own windowed mode (a flag in its video settings: 1 windowed) draws through a
@@ -14,7 +14,7 @@
 //!   is no longer ticked, from the call that returns to `BOX_CLICK_RETURN`: the host's full
 //!   screen (and the stored setting) follows the box, and the routine is asked for the value in
 //!   effect, so that the game changes nothing; the page is then built again and shows the host's
-//!   state (on Android: ticked again);
+//!   state (on a phone: ticked again);
 //! - at `START_READ` the start-up reads the flag from the settings file: a file saved by a
 //!   version that let the game go windowed has 1 there, which would make the game skip its video
 //!   set-up; it is made 0 first.
@@ -34,8 +34,6 @@ const BOX_READ: u32 = 0x0049_1127;
 const START_READ: u32 = 0x0047_c375;
 const BOX_CLICK_RETURN: u32 = 0x0049_0667;
 
-const ANDROID: bool = cfg!(target_os = "android");
-
 static NEXT_APPLY: Next = Global::new(None);
 
 /// What a click asked for and when, shown for a while: the page is rebuilt right after the click,
@@ -44,7 +42,7 @@ static WANTED: Global<Option<(bool, u64)>> = Global::new(None);
 
 fn fullscreen_now() -> bool {
     match *WANTED.get() {
-        _ if ANDROID => true,
+        _ if rc_platform::PHONE => true,
         Some((on, at)) if peek_ms() - at < 2000 => on,
         _ => rc_platform::display_get().fullscreen,
     }
@@ -66,7 +64,7 @@ unsafe extern "C" fn apply_video(c: *mut Cpu) {
     if ld32(esp) == BOX_CLICK_RETURN {
         // The box's new state: the game asks for "windowed" when it is no longer ticked.
         let on = ld32(esp + 12) == 0;
-        if !ANDROID {
+        if !rc_platform::PHONE {
             let mut d = rc_platform::display_get();
             d.fullscreen = on;
             rc_platform::display(&d);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The Full Screen check box of the settings' graphics page is the host's full screen (the SDL
-//! window, the page in a browser; always on Android, where the box stays ticked).
+//! window, the page in a browser; always on a phone, where the box stays ticked).
 //!
 //! The game's own windowed mode (the preference FullScreen of Tropico2.ini) fails here: with
 //! FullScreen=0 the game stops at the start, unable to set its first screen mode. So the game
@@ -54,14 +54,14 @@ const ASKED_MS: u64 = 2000;
 
 fn fullscreen_now() -> bool {
     match *ASKED.get() {
-        _ if cfg!(target_os = "android") => true,
+        _ if rc_platform::PHONE => true,
         Some((on, at)) if clock::peek_ms() - at < ASKED_MS => on,
         _ => rc_platform::display_get().fullscreen,
     }
 }
 
 fn host_fullscreen(on: bool) {
-    if cfg!(target_os = "android") {
+    if rc_platform::PHONE {
         return;
     }
     let mut d = rc_platform::display_get();

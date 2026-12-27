@@ -2,7 +2,7 @@
 //! The program's own words in the languages the games come in, besides the English and German
 //! that stand where they are used: [English, Spanish, French, Italian, Polish].
 
-pub const WORDS: [[&str; 5]; 45] = [
+pub const WORDS: [[&str; 5]; 46] = [
     [
         "Pixel exact",
         "Píxel exacto",
@@ -163,6 +163,13 @@ pub const WORDS: [[&str; 5]; 45] = [
         "Pas encore ajouté",
         "Non ancora aggiunto",
         "Jeszcze nie dodano",
+    ],
+    [
+        "Not in this app",
+        "No está en esta app",
+        "Pas dans cette app",
+        "Non in questa app",
+        "Nie ma w tej aplikacji",
     ],
     ["Add …", "Añadir …", "Ajouter …", "Aggiungi …", "Dodaj …"],
     ["▶  Play", "▶  Jugar", "▶  Jouer", "▶  Gioca", "▶  Graj"],
