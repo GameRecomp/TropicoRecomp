@@ -48,6 +48,9 @@ const S_SHIFTING: u32 = 0x97;
 const TEXT: u32 = 0x004f_1f40;
 const TEXT_SHIFTING: u32 = 3211;
 const TEXT_SHIFTING_TIP: u32 = 3212;
+/// The full screen box's text and tooltip: it opens the settings menu.
+const TEXT_FULL_SCREEN: u32 = 2854;
+const TEXT_FULL_SCREEN_TIP: u32 = 2855;
 
 /// A press held still this long is the game's (a button kept pressed).
 const HOLD_MS: u64 = 250;
@@ -357,7 +360,7 @@ unsafe extern "C" fn cursor_leave(c: *mut Cpu) {
     }
 }
 
-// ---- the check box's texts ----
+// ---- the check boxes' texts ----
 
 /// The texts in guest memory, once asked for.
 static GUEST_TEXTS: Global<[[u32; lang::LANGS]; lang::TEXT_COUNT]> =
@@ -381,6 +384,8 @@ unsafe extern "C" fn text(c: *mut Cpu) {
     let ours = match (*c).r[ECX] {
         TEXT_SHIFTING => guest_text(Text::NoEdgeScroll),
         TEXT_SHIFTING_TIP => guest_text(Text::NoEdgeScrollTip),
+        TEXT_FULL_SCREEN => guest_text(Text::RecompOptions),
+        TEXT_FULL_SCREEN_TIP => guest_text(Text::RecompOptionsTip),
         _ => 0,
     };
     if ours != 0 {

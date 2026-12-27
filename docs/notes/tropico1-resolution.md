@@ -45,7 +45,7 @@ the game finds a mode's slot by its width.
   After a change to the chosen resolution the game marks only what the world
   covered at the stock size, and the rest stayed black (beside and above the
   HUD) until something there was drawn again. When the wrapper gives the
-  world the screen's size, and after a change from the options page, the
+  world the screen's size, and after a change while playing, the
   whole screen is marked every 50 ms for a second, from the message loop.
 
 - The world's painter draws the map's objects whose place is within the
@@ -155,49 +155,15 @@ the game plays everything there:
 A window too narrow for slot 4 (1280 or less after the scale) gets the
 smallest width slot 4 may have, at the window's shape, shown smaller.
 
-## The options page's resolution slider
+## Choosing it
 
-The slider offers what the browser player offers: after the game's four
-smaller slots (640x480 to 1280x1024) a stop for each size slot 4 may take
-(1360x768 to 3840x2160, the game's own 1600x1200 among them, and the one from
-`config.json` if it is another), and last the window's size. Its label gives
-the aspect ratio in brackets ("1920x1080 (16:9)"; "(window)" for the
-window's, in the language of the game's texts: see
-[tropico1-texts.md](tropico1-texts.md)). A size of another shape than the window is letterboxed by the
-host as before. How the game builds the page is in
-[tropico1-options.md](tropico1-options.md).
-
-- The slider is widget `0x1ea4` (type `0x200`, a slider; its tooltip is text
-  2843). The page's file gives it five stops; a slider keeps the number of
-  its stops at `+0xba` and its position at `+0xe2`. The wrapper of the
-  function that adds a widget (`0x004e8710`) sets the stops. It also makes
-  the three sliders of the page 300 units shorter and their value labels
-  (`0x1e82`, `0x1e84`, `0x1ea5`) as much wider, to the left, so that the
-  resolution's label keeps to one line.
-- The page sets the slider from the slot in effect (`[0x00612fec]+0x18`) with
-  message `0x66`, the slot in `edx` at `0x00490cab`; a patch point there
-  turns the slot into its stop.
-- The label is "%1 x %2" of the slot, formatted into the buffer at
-  `0x0060a83c` by `0x004f0bf0` and set with message `0x71`; at `0x00490c83`,
-  just after the formatting, a patch point writes it again with the aspect
-  ratio.
-- The page's handler of changed widgets, `0x00491280` (fastcall: the message
-  in `ecx`, the widget's number at `+4`; the new value in `edx`; it does
-  nothing while the page fills itself, `[0x005f801c]` nonzero), asks the
-  routine that applies video settings for the slider's value as the slot,
-  if the table of available modes at `0x0060c998` has it. Its wrapper takes
-  the slider's changes itself: the label shows the stop at once (message
-  `0x71` through `0x004e8520`, a method of the page at `[0x005f8014]`, which
-  is null once the page is closed), and a stop the slider has kept for two
-  seconds is taken from the message loop, so that dragging does not change
-  the resolution at every stop on the way. A stop beyond the fourth puts its
-  size into slot 4 (with its art, as for the window), and the routine is
-  asked for that slot; the window's stop makes slot 4 follow the window, and
-  one of the first four stops ends that. Then the page fills itself again
-  (`0x00490a60`) if it is still open. The choice is written to
-  `config.json`. On the setup screen of the main menu (the game's state at
-  `0x005d6af0` is `0xb`) the game refuses to change the resolution and says
-  so; the wrapper leaves that to the handler.
+The resolution is chosen in the settings menu; the options page's slider for
+it (widget `0x1ea4`, with the slot as its position) is off the page
+([tropico1-options.md](tropico1-options.md)). The menu's choices are all the
+window's size, divided. When slot 4 did not follow the window before (one of
+the game's own sizes was set), it does from then on, and the game changes to
+it at once; on the setup screen of the main menu (the game's state at
+`0x005d6af0` is `0xb`), which has a size of its own, with the next game.
 
 ## The limits
 

@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! A resolution of the user's choosing (the setting `resolution`, the player's choice in a
-//! browser, or the options page) in the game's slot for its largest one, which is otherwise
+//! A resolution of the user's choosing (the setting `resolution`, from the settings menu or the
+//! player's choice in a browser) in the game's slot for its largest one, which is otherwise
 //! 1600x1200.
-//!
-//! The resolution slider of the options page has a stop for each of the game's four smaller slots
-//! and then one for each size slot 4 may take (common sizes from 1360x768 to 3840x2160, the
-//! game's own 1600x1200 among them, and the one from the settings); its label gives the aspect
-//! ratio. A stop beyond the fourth puts its size into slot 4 and changes to it, once the slider
-//! has stayed there for two seconds.
 //!
 //! Ported from the Tropico resolution patch (MIT, github.com/mulgrath/tropico-resolution-patch),
 //! whose reverse-engineering notes found every address used here; that patch changes the game in
@@ -19,7 +13,7 @@
 
 use std::path::Path;
 
-use rc_hle::api::{self, Global, arg, ret};
+use rc_hle::api::{self, Global};
 use rc_hle::ddraw::{rc_ddraw_extra_mode, rc_ddraw_mode};
 use rc_hle::user32::input::add_pump_hook;
 use rc_runtime::clock::peek_ms;
@@ -27,15 +21,11 @@ use rc_runtime::cpu::{Cpu, EAX, EBP, ECX, EDX, ESI, ESP};
 use rc_runtime::dispatch::{hook, on_point};
 use rc_runtime::hostfs;
 use rc_runtime::imports::call_guest;
-use rc_runtime::mem::{ld16, ld32, slice, st16, st32};
+use rc_runtime::mem::{ld16, ld32, st16, st32};
 use rc_runtime::process::PATCH_VARS;
 
-use super::lang::{self, Text};
 use super::later;
-use super::{
-    ADD_WIDGET, APPLY_VIDEO, Next, SETTINGS, W_NUMBER, W_RECT, W_RECT_COPY, art, interface,
-    keeping_cpu, ldf, next_or_original, original, vtext,
-};
+use super::{APPLY_VIDEO, SETTINGS, W_RECT, art, interface, keeping_cpu, ldf, original, vtext};
 
 type Size = (u32, u32);
 
@@ -94,15 +84,12 @@ struct State {
     /// The whole screen is marked for drawing until then, and was last.
     redraw_until: u64,
     last_redraw: u64,
-    /// The resolution follows the window.
+    /// The resolution follows the window, and does so only since the settings menu changed it.
     follow: bool,
+    begun: bool,
     /// What the window asks for, and since when.
     want: Option<(Size, u64)>,
     last_look: u64,
-    /// The slider's sizes for slot 4, in its order.
-    sizes: Vec<Size>,
-    /// The stop the slider was moved to, and when.
-    pending: Option<(u32, u64)>,
 }
 
 static STATE: Global<State> = Global::new(State {
@@ -111,10 +98,9 @@ static STATE: Global<State> = Global::new(State {
     redraw_until: 0,
     last_redraw: 0,
     follow: false,
+    begun: false,
     want: None,
     last_look: 0,
-    sizes: Vec::new(),
-    pending: None,
 });
 
 /// Whether slot 4 may be this size. The stock widths: a slot is found by its width, so they must
@@ -385,79 +371,9 @@ pub unsafe fn relist_loose(c: *mut Cpu) {
     });
 }
 
-// ---- the options page's resolution slider ----
-//
-// The slider shows the slot in effect, and the page's handler of its changes (`OPTIONS_CHANGED`:
-// fastcall, the message in ecx with the widget's number at +4, the new stop in edx) asks the
-// routine that applies video settings for that slot. The page sets the slider from the slot in
-// edx just before `SLIDER_SET`, and its label, "W x H" of the slot, has just been formatted into
-// `LABEL_TEXT` at `LABEL_MADE`.
-
-const W_TYPE: u32 = 0x06;
-const TYPE_LABEL: u16 = 2;
-const TYPE_SLIDER: u16 = 0x0200;
-/// A slider's number of stops.
-const SLIDER_STOPS: u32 = 0xba;
-const RESOLUTION_SLIDER: u16 = 0x1ea4;
-const RESOLUTION_LABEL: u16 = 0x1ea5;
-const OPTIONS_CHANGED: u32 = 0x0049_1280;
-const SLIDER_SET: u32 = 0x0049_0cab;
-const LABEL_MADE: u32 = 0x0049_0c83;
-const LABEL_TEXT: u32 = 0x0060_a83c;
-
-/// The game's state on the setup screen of the main menu, where the handler refuses to change the
-/// resolution (it says so).
+/// The game's state on the setup screen of the main menu, where it does not change the resolution.
 const GAME_STATE: u32 = 0x005d_6af0;
 const SETUP_SCREEN: u32 = 0xb;
-
-/// Sizes slot 4 may take, the browser player's choices and the game's own 1600x1200: wider than
-/// the game's 1280 (its four smaller slots keep their widths), widths a multiple of 4. The one
-/// from the settings joins them, and the last stop is the window's size.
-const COMMON: [Size; 11] = [
-    (1360, 768),
-    (1400, 1050),
-    (1440, 900),
-    (1600, 900),
-    STOCK,
-    (1680, 1050),
-    (1920, 1080),
-    (1920, 1200),
-    (2560, 1440),
-    (2560, 1600),
-    (3840, 2160),
-];
-
-static NEXT_ADD_WIDGET: Next = Global::new(None);
-
-/// The slider's stops: the game's four smaller slots, the sizes, and this, the window's size.
-fn window_stop() -> u32 {
-    4 + STATE.get().sizes.len() as u32
-}
-
-/// The slider's stop for a slot: the slot itself below 4, else slot 4's size among the sizes, or
-/// the window's.
-fn stop_of(slot: u32) -> u32 {
-    let s = STATE.get();
-    if s.follow {
-        return window_stop();
-    }
-    if slot < 4 {
-        return slot;
-    }
-    let size = slot_size(4);
-    4 + s.sizes.iter().position(|&s| s == size).unwrap_or(0) as u32
-}
-
-/// The size a stop stands for, and whether it is the window's.
-fn stop_size(stop: u32) -> (Size, bool) {
-    if stop < 4 {
-        return (slot_size(stop), false);
-    }
-    match STATE.get().sizes.get(stop as usize - 4) {
-        Some(&size) => (size, false),
-        None => (from_area(), true),
-    }
-}
 
 /// The slot in effect.
 pub fn slot_now() -> Option<u32> {
@@ -465,193 +381,11 @@ pub fn slot_now() -> Option<u32> {
     (settings != 0).then(|| ld32(settings + VS_SLOT))
 }
 
-/// "16:9" and the like: the common names for what is near them (1360x768 is not quite 16:9,
-/// 3440x1440 not quite 21:9), else the reduced ratio.
-fn aspect_name((w, h): Size) -> String {
-    const NAMES: [Size; 6] = [(4, 3), (5, 4), (16, 9), (16, 10), (21, 9), (3, 2)];
-    for (x, y) in NAMES {
-        let ratio = f64::from(w) * f64::from(y) / (f64::from(h) * f64::from(x));
-        if ratio > 0.985 && ratio < 1.025 {
-            return format!("{x}:{y}");
-        }
-    }
-    let (mut a, mut b) = (w, h);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    let gcd = a.max(1);
-    format!("{}:{}", w / gcd, h / gcd)
-}
-
-/// The page's three sliders (sound, music, resolution) and the labels to their right, which give
-/// their values. The labels are made wider, into the sliders, for the resolution's aspect ratio.
-const SLIDERS: [u16; 3] = [0x1e81, 0x1e83, RESOLUTION_SLIDER];
-const VALUES: [u16; 3] = [0x1e82, 0x1e84, RESOLUTION_LABEL];
-const LABEL_WIDER: i16 = 300;
-
-/// Moves a widget's left edge by `dx` and makes it `dw` wider, in page units.
-fn widen(w: u32, dx: i16, dw: i16) {
-    for rect in [w + W_RECT, w + W_RECT_COPY] {
-        st16(rect, ld16(rect).wrapping_add_signed(dx));
-        st16(rect + 4, ld16(rect + 4).wrapping_add_signed(dw));
-    }
-}
-
-/// A page's widget is added: the resolution slider gets its stops, and the sliders' labels room.
-unsafe extern "C" fn add_widget(c: *mut Cpu) {
-    let w = arg(&*c, 0);
-    let (number, kind) = (ld16(w + W_NUMBER), ld16(w + W_TYPE));
-    if kind == TYPE_SLIDER && SLIDERS.contains(&number) {
-        widen(w, 0, -LABEL_WIDER);
-        if number == RESOLUTION_SLIDER {
-            st32(w + SLIDER_STOPS, window_stop() + 1);
-        }
-    } else if kind == TYPE_LABEL && VALUES.contains(&number) {
-        widen(w, -LABEL_WIDER, LABEL_WIDER);
-    }
-    next_or_original(c, &NEXT_ADD_WIDGET, ADD_WIDGET);
-}
-
-unsafe extern "C" fn slider_set(c: *mut Cpu) {
-    (*c).r[EDX] = stop_of((*c).r[EDX]);
-}
-
-/// The label of a stop: "WxH (aspect)", or "(window)" for the window's size, in the game's
-/// language. (Without the spaces around the x of the game's own label, so that it keeps to one
-/// line.)
-unsafe fn label_text(size: Size, window: bool) {
-    let mut text = format!("{}x{} (", size.0, size.1).into_bytes();
-    if window {
-        text.extend(lang::tr(Text::Window));
-    } else {
-        text.extend(aspect_name(size).bytes());
-    }
-    text.extend(b")\0");
-    slice(LABEL_TEXT, text.len()).copy_from_slice(&text);
-}
-
-/// The label "W x H" of the slot in effect, made again with the aspect.
-unsafe extern "C" fn label_made(_: *mut Cpu) {
-    let slot = slot_now().unwrap_or(0);
-    if slot <= 4 {
-        label_text(slot_size(slot), STATE.get().follow && slot == 4);
-    }
-}
-
-/// Keeps the choice in the settings: -1 x -1 for the window, 0 x 0 for the game's own.
-fn store((w, h): (i32, i32)) {
-    let mut d = rc_platform::display_get();
-    (d.game_w, d.game_h) = (w, h);
-    rc_platform::display(&d);
-    rc_platform::display_store();
-}
-
-/// The options page (null when it is closed), and how the page sets a widget's text (thiscall on
-/// the page: the message, the widget, the text, 0) and fills itself from the settings in effect.
-const OPTIONS_PAGE: u32 = 0x005f_8014;
-const PAGE_MESSAGE: u32 = 0x004e_8520;
-const SET_TEXT: u32 = 0x71;
-const FILL_PAGE: u32 = 0x0049_0a60;
-/// Nonzero while the page fills itself.
-const PAGE_FILLING: u32 = 0x005f_801c;
-
-/// A stop is taken once the slider has kept it for so long, so that dragging it does not change
-/// the resolution at every stop on the way; until then the label shows the stop.
-const SETTLE_MS: u64 = 2000;
-
-/// The slider has moved. On the setup screen the game refuses any change (it says so), and
-/// nothing is changed here either; nor while the page sets the slider itself (the handler does
-/// nothing then).
-unsafe extern "C" fn options_changed(c: *mut Cpu) {
-    let message = (*c).r[ECX];
-    if message == 0
-        || ld16(message + W_NUMBER) != RESOLUTION_SLIDER
-        || ld32(GAME_STATE) == SETUP_SCREEN
-        || ld32(PAGE_FILLING) != 0
-    {
-        return original(c, OPTIONS_CHANGED);
-    }
-    let stop = (*c).r[EDX];
-    // (None: back where it is, or the page setting the slider.)
-    let moved = stop != stop_of(slot_now().unwrap_or(0));
-    STATE.get().pending = moved.then(|| (stop, peek_ms()));
-    let page = ld32(OPTIONS_PAGE);
-    if page != 0 {
-        let (size, window) = stop_size(stop);
-        label_text(size, window);
-        keeping_cpu(c, |c| {
-            c.r[ECX] = page;
-            let args = [SET_TEXT, RESOLUTION_LABEL.into(), LABEL_TEXT, 0];
-            call_guest(c, PAGE_MESSAGE, &args);
-        });
-    }
-    ret(&mut *c, 0, 0); // as the handler returns
-}
-
 /// Asks the routine that applies video settings for a slot.
 unsafe fn apply_slot(c: &mut Cpu, slot: u32) {
     c.r[ECX] = KEEP;
     c.r[EDX] = KEEP;
     call_guest(c, APPLY_VIDEO, &[KEEP, slot, KEEP]);
-}
-
-/// From the message loop: a stop the slider has kept is taken. A stop beyond the fourth is slot 4
-/// at its size, or at the window's (which slot 4 then follows); one of the first four leaves the
-/// window's size for the game's own sizes.
-unsafe fn take_stop(c: *mut Cpu) {
-    let s = STATE.get();
-    let Some((stop, _)) = s.pending.filter(|p| peek_ms() - p.1 >= SETTLE_MS) else {
-        return;
-    };
-    s.pending = None;
-    let settings = ld32(SETTINGS);
-    if settings == 0 {
-        return;
-    }
-    let (size, window) = stop_size(stop);
-    let slot = stop.min(4);
-    let mut resized = false;
-    if stop < 4 {
-        if s.follow {
-            s.follow = false;
-            set_mode(None);
-            relist_loose(c);
-            store((0, 0));
-        }
-    } else if window != s.follow || size != slot_size(4) {
-        s.follow = window;
-        set_mode(Some(size));
-        relist_loose(c);
-        store(if window {
-            (-1, -1)
-        } else {
-            STATE
-                .get()
-                .mode
-                .map_or((0, 0), |(w, h)| (w as i32, h as i32))
-        });
-        resized = true;
-    }
-    let note = if window { " (the window's)" } else { "" };
-    eprintln!(
-        "resolution: {}x{}{note} from the options page",
-        size.0, size.1
-    );
-    // The routine does nothing when asked for the slot in effect.
-    let forced = resized && ld32(settings + VS_SLOT) == slot;
-    if forced {
-        st32(settings + VS_SLOT, 3);
-    }
-    keeping_cpu(c, |c| {
-        apply_slot(c, slot);
-        if forced && ld32(settings + VS_SLOT) != slot {
-            st32(settings + VS_SLOT, slot); // (it failed: still that slot)
-        }
-        if ld32(OPTIONS_PAGE) != 0 {
-            call_guest(c, FILL_PAGE, &[]);
-        }
-    });
-    want_redraw();
 }
 
 /// While slot 4 follows the window, every resolution the game asks for is slot 4's.
@@ -668,13 +402,20 @@ unsafe extern "C" fn apply_video(c: *mut Cpu) {
 unsafe fn watch_window(c: *mut Cpu) {
     let s = STATE.get();
     let now = peek_ms();
-    if !s.follow || now - s.last_look < 100 {
+    if now - s.last_look < 100 {
         return;
     }
     s.last_look = now;
+    // (The settings menu's choices are all the window's size, divided.)
+    if !s.follow && rc_platform::display_get().game_w < 0 {
+        (s.follow, s.begun) = (true, true);
+    }
+    if !s.follow {
+        return;
+    }
     // (Slot 4's size, not the chosen one: a window of 1600x1200 is the game's own.)
     let (size, current) = (from_area(), slot_size(4));
-    if size == current {
+    if size == current && !s.begun {
         s.want = None;
         return;
     }
@@ -689,7 +430,9 @@ unsafe fn watch_window(c: *mut Cpu) {
             return;
         }
     }
-    let showing = display_mode() == current;
+    // (Just begun, the game may be at one of its own sizes; the setup screen keeps its own.)
+    let begun = std::mem::take(&mut s.begun) && ld32(GAME_STATE) != SETUP_SCREEN;
+    let showing = display_mode() == current || begun;
     eprintln!("resolution: the window asks for {}x{}", size.0, size.1);
     set_mode(Some(size));
     relist_loose(c);
@@ -707,23 +450,18 @@ unsafe fn watch_window(c: *mut Cpu) {
 /// From the message loop.
 unsafe extern "C" fn pump(c: *mut Cpu) {
     watch_window(c);
-    take_stop(c);
     redraw(c);
 }
 
 pub fn register() {
     let d = rc_platform::display_get();
     let s = STATE.get();
-    s.sizes = COMMON.to_vec();
     if d.game_w < 0 {
         s.follow = true;
         s.mode = Some(from_area());
     } else if d.game_w != 0 && d.game_h != 0 && usable(d.game_w, d.game_h) {
         let size = (d.game_w as u32, d.game_h as u32);
         s.mode = Some(size).filter(|&s| s != STOCK);
-        if let Err(place) = s.sizes.binary_search(&size) {
-            s.sizes.insert(place, size);
-        }
     }
     let (w, h) = s.mode.unwrap_or((0, 0));
     rc_ddraw_extra_mode(w, h);
@@ -743,10 +481,6 @@ pub fn register() {
     on_point(OBJECT_MARGINS, object_margins);
     hook(APPLY_VIDEO, apply_video);
     add_pump_hook(pump);
-    *NEXT_ADD_WIDGET.get() = hook(ADD_WIDGET, add_widget);
-    on_point(SLIDER_SET, slider_set);
-    on_point(LABEL_MADE, label_made);
-    hook(OPTIONS_CHANGED, options_changed);
 }
 
 pub fn loaded() {

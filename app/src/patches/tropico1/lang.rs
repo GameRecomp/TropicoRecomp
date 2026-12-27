@@ -36,14 +36,15 @@ pub const LANGS: usize = 5;
 
 #[derive(Clone, Copy)]
 pub enum Text {
-    /// The window's size, on the resolution slider.
-    Window,
     /// The options page's check box, and its tooltip.
     NoEdgeScroll,
     NoEdgeScrollTip,
+    /// The box that opens the settings menu, and its tooltip.
+    RecompOptions,
+    RecompOptionsTip,
 }
 
-pub const TEXT_COUNT: usize = 3;
+pub const TEXT_COUNT: usize = 4;
 
 /// Each language of the game by its own name (for the title), by the game's number.
 const TITLES: [&str; 6] = [
@@ -57,13 +58,6 @@ const TITLES: [&str; 6] = [
 
 /// Windows-1252; a row per text, a column per language (en, de, es, fr, it).
 const TEXTS: [[&[u8]; LANGS]; TEXT_COUNT] = [
-    [
-        b"window",
-        b"Fenster",
-        b"ventana",
-        b"fen\xeatre",
-        b"finestra",
-    ],
     [
         b"No edge scrolling",
         b"Kein Rand-Scrollen",
@@ -84,6 +78,20 @@ const TEXTS: [[&[u8]; LANGS]; TEXT_COUNT] = [
           d\xe9sactiv\xe9.",
         b"La mappa non scorre quando il mouse \xe8 sul bordo dello schermo. Si pu\xf2 sempre \
           trascinarla; con uno schermo tattile, lo scorrimento ai bordi \xe8 disattivato.",
+    ],
+    [
+        b"Recomp Options",
+        b"Recomp-Optionen",
+        b"Opciones de Recomp",
+        b"Options Recomp",
+        b"Opzioni Recomp",
+    ],
+    [
+        b"Opens the settings menu, with the resolution, full screen and more.",
+        b"\xd6ffnet das Einstellungsmen\xfc mit Aufl\xf6sung, Vollbild und mehr.",
+        b"Abre el men\xfa de ajustes, con la resoluci\xf3n, la pantalla completa y m\xe1s.",
+        b"Ouvre le menu des r\xe9glages\xa0: r\xe9solution, plein \xe9cran et plus.",
+        b"Apre il menu delle impostazioni: risoluzione, schermo intero e altro.",
     ],
 ];
 

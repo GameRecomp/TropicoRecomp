@@ -80,10 +80,9 @@ hooks = [
     0x00526220, # resolution: the painter of images (the world's)
     0x004526d0, # vtext: the drawer of rotated text
     0x00515450, # resolution, fullscreen: the routine that applies video settings
-    0x00491280, # resolution: the options page's handler of changed widgets
     0x0044da90, # preview: the drawer of a scenario's island preview
     0x0051edc0, # scroll: what an edge's widget does while the mouse is over it
-    0x004f1f40, # scroll: the text lookup (the edge scrolling box's texts)
+    0x004f1f40, # scroll: the text lookup (the texts of two check boxes)
     0x00503760, # textedit: a text field is edited
     0x00435610, # interface: the game enters a state (the island, the setup screen)
     0x004e87c0, # interface: a page is loaded from its file
@@ -145,8 +144,6 @@ points = [
     0x00491127, # fullscreen: the options page has read the windowed flag
     0x0047c375, # fullscreen: the start-up reads the windowed flag
     0x00503a11, # textedit: a text field's loop has read an event
-    0x00490c83, # resolution: the options page has made the resolution's label
-    0x00490cab, # resolution: the options page sets the resolution slider
     0x004f1e9c, # texts: the game has found the language of its texts
     0x00462d1d, # interface: the high scores are drawn
     0x004631d8, # interface: they are, and links added

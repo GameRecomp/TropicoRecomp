@@ -1,28 +1,24 @@
 // SPDX-License-Identifier: MIT
-//! The full screen check box of the options page is the host's full screen (the setting
-//! `fullscreen`: the window, the page in a browser; always on a phone, where the box stays
-//! ticked).
+//! The options page's full screen check box opens the settings menu ("Recomp Options"; the full
+//! screen is a setting there), and the game's own windowed mode stays off.
 //!
-//! The game's own windowed mode (a flag in its video settings: 1 windowed) draws through a
-//! different path that this runtime does not need, and about twenty places in the game read the
-//! flag; a settings file with it set even makes the game skip its whole video set-up at start. So
-//! the game always sees 0, and the box shows the host's state instead:
+//! That mode (a flag in its video settings: 1 windowed) draws through a different path that this
+//! runtime does not need, and about twenty places in the game read the flag; a settings file with
+//! it set even makes the game skip its whole video set-up at start. So the game always sees 0:
 //!
-//! - at `BOX_READ` the page has just read the flag (into edx) to tick the box: edx is made the
-//!   host's state;
-//! - a click on the box asks the routine that applies video settings for "windowed" when the box
-//!   is no longer ticked, from the call that returns to `BOX_CLICK_RETURN`: the host's full
-//!   screen (and the stored setting) follows the box, and the routine is asked for the value in
-//!   effect, so that the game changes nothing; the page is then built again and shows the host's
-//!   state (on a phone: ticked again);
+//! - at `BOX_READ` the page has just read the flag (into edx) to tick the box: it never is;
+//! - a click on the box asks the routine that applies video settings for a full screen, from the
+//!   call that returns to `BOX_CLICK_RETURN`: the menu is opened, and the routine asked for the
+//!   value in effect, so that the game changes nothing; the page is then built again, the box not
+//!   ticked;
 //! - at `START_READ` the start-up reads the flag from the settings file: a file saved by a
 //!   version that let the game go windowed has 1 there, which would make the game skip its video
 //!   set-up; it is made 0 first.
 //!
-//! Registered after the other patches: it wraps a function `resolution.rs` wraps too.
+//! The box's place is given by `options.rs`, its texts by `scroll.rs`. Registered after the other
+//! patches: it wraps a function `resolution.rs` wraps too.
 
 use rc_hle::api::Global;
-use rc_runtime::clock::peek_ms;
 use rc_runtime::cpu::{Cpu, EDX, ESP};
 use rc_runtime::dispatch::{hook, on_point};
 use rc_runtime::mem::{ld32, st32};
@@ -36,20 +32,8 @@ const BOX_CLICK_RETURN: u32 = 0x0049_0667;
 
 static NEXT_APPLY: Next = Global::new(None);
 
-/// What a click asked for and when, shown for a while: the page is rebuilt right after the click,
-/// before a browser has granted its full screen.
-static WANTED: Global<Option<(bool, u64)>> = Global::new(None);
-
-fn fullscreen_now() -> bool {
-    match *WANTED.get() {
-        _ if rc_platform::PHONE => true,
-        Some((on, at)) if peek_ms() - at < 2000 => on,
-        _ => rc_platform::display_get().fullscreen,
-    }
-}
-
 unsafe extern "C" fn box_read(c: *mut Cpu) {
-    (*c).r[EDX] = u32::from(!fullscreen_now());
+    (*c).r[EDX] = 1;
 }
 
 unsafe extern "C" fn start_read(_: *mut Cpu) {
@@ -62,15 +46,7 @@ unsafe extern "C" fn start_read(_: *mut Cpu) {
 unsafe extern "C" fn apply_video(c: *mut Cpu) {
     let esp = (*c).r[ESP];
     if ld32(esp) == BOX_CLICK_RETURN {
-        // The box's new state: the game asks for "windowed" when it is no longer ticked.
-        let on = ld32(esp + 12) == 0;
-        if !rc_platform::PHONE {
-            let mut d = rc_platform::display_get();
-            d.fullscreen = on;
-            rc_platform::display(&d);
-            rc_platform::display_store();
-            *WANTED.get() = Some((on, peek_ms()));
-        }
+        rc_platform::request_menu();
         let settings = ld32(SETTINGS);
         let in_effect = if settings != 0 {
             ld32(settings + VS_WINDOWED)

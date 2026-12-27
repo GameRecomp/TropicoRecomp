@@ -1,8 +1,9 @@
 # Tropico 1: the options page
 
-What we learned about how the game builds its options page, for the patch
-in `app/src/patches/tropico1/mod.rs` that removes the settings that do nothing on
-this runtime. Addresses are in `Tropico.EXE` (GOG 2.1.0.14; the German and
+What we learned about how the game builds its options page, for the patches
+`options.rs` and `fullscreen.rs` in `app/src/patches/tropico1/`: settings that do
+nothing on this runtime are off the page, and so are the resolution and the full
+screen, which the settings menu has; a box opens that menu. Addresses are in `Tropico.EXE` (GOG 2.1.0.14; the German and
 English releases have the same executable).
 
 ## The page
@@ -42,6 +43,7 @@ Tooltip numbers of the widgets involved:
 
 | Widgets | Tooltips | y |
 |---|---|---|
+| resolution: slider (its value's label is widget `0x1ea5`) | 2843 | `0x1fe` |
 | 3D mode: software, hardware | 2846, 2848 | `0x294` |
 | colour depth: 16 bit, 8 bit | 2851, 2853 | `0x2f8` |
 | sound quality: high, medium | 3207, 3209 | `0x35c` |
@@ -53,10 +55,12 @@ Tooltip numbers of the widgets involved:
 
 The wrapper of `0x004e8710` moves the removed widgets (and the label added
 just before a removed button at the same height) to x = `0x7000`, off the
-page, where they are neither drawn nor under the mouse, and moves the
-check boxes up by `0x15e`, into the space of the three rows of buttons.
-The box for graphics shifting stays, as "No edge scrolling"
-(`tropico1-scroll.md`).
+page, where they are neither drawn nor under the mouse, and gives the check
+boxes new rows from `0x21c` on, 100 units apart: on the left automatic
+yearbook, setup videos, "Recomp Options" and "No edge scrolling" (the box for
+graphics shifting, `tropico1-scroll.md`; it is 190 units high, for two lines,
+where the others are 90, so it is the last), on the right auto save, grid and
+clouds.
 The widgets stay where the game expects them, so the game's own code that
 reads and sets them is untouched.
 
@@ -68,24 +72,22 @@ opening the page, which led to the widget method that looks up a widget's
 text and so to the function that adds widgets; then by logging the widgets
 it adds. None of that logging is kept.
 
-## The full screen box
+## The full screen box: "Recomp Options"
 
 The page's "full screen" box is the game's windowed flag, `+0x1c` of the video
 settings at `[0x00612fec]` (1: windowed). Windowed, the game draws through
 another path (no display mode of its own, a clipper), about twenty places read
 the flag, and a settings file with it set makes the start-up (`0x0047c370`)
 skip the whole video set-up. `app/src/patches/tropico1/fullscreen.rs` keeps it 0 and
-makes the box the host's full screen instead:
+makes the box the way into the settings menu (its text is 2854, its tooltip
+2855: [tropico1-texts.md](tropico1-texts.md)):
 
 - The page ticks the box from the flag, read into `edx` at `0x00491124`; at
-  `0x00491127` (a patch point) `edx` is made the host's state.
+  `0x00491127` (a patch point) `edx` is made 1, so it is never ticked.
 - A click calls the routine that applies video settings, `0x00515450`, from
   `0x00490662` (returning to `0x00490667`), with "windowed" as its third
-  stack argument when the box is no longer ticked (the box's state is
-  `[esi+8]` there). The wrapper sets the host's full screen from it (and
-  `config.json`), and asks for the value in effect, so the game changes
-  nothing; the page is built again and shows the host's state. On Android
-  the host is always full screen, so the box comes back ticked.
+  stack argument. The wrapper opens the settings menu and asks for the value
+  in effect, so the game changes nothing; the page is built again.
 - At `0x0047c375` the start-up reads the flag: it is made 0 first.
 
 The start-up's own requests to that routine are left alone: the second one
