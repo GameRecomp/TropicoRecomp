@@ -181,7 +181,13 @@ hold its pieces too high. So:
 - the world's part (the root's `+0xd4`) and the windows in it as wide as it
   (the world's window and its view) are kept the whole height: after the
   size changes while playing, the game sets the world's part back to the
-  layout's height, and the part's resize does not reach the view.
+  layout's height, and the part's resize does not reach the view. The same
+  on a screen that is only wider: the layout's height left a black area
+  between the HUD's two halves;
+- the box on the island map that shows what is in view is sized by
+  `0x00644900` (thiscall on the bar) from the world's part. The game calls it
+  before the patch has set the sizes above, so the box kept the size of the
+  screen before; the patch calls it again after it has changed any.
 
 
 The dialogs (the game's menu, the settings book) are windows of the desktop
@@ -204,38 +210,25 @@ put them, and they are only drawn elsewhere:
   pointer event; a scripted click stays where the script last moved the
   pointer, as a device's would).
 
-## The settings' pages: the scale and its filter
+## The settings' graphics page, and the scale
 
-The graphics page's right page (`'_rpg'`) holds the 3D mode's choice
-(`'rend'`: hardware or software; here Direct3D is always drawn by
-DirectDraw, so it means nothing) and below it the resolution (`'reso'`), a
-slider of the interface size. They become the filter's choice (nearest or
-linear) and the scale's slider: the game screen is the window's size (or
-config.json's WxH) divided by 1x, 1.5x, 2x, 2.5x, 3x, 4x or 5x, those that
-leave at least 640x480, shown as large as fits; the interface takes the
-largest of the game's sizes that fits that screen.
+The game screen is the window's size (or config.json's WxH) divided by 1x,
+1.5x, 2x, 2.5x, 3x, 4x or 5x, as long as that leaves at least 640x480 (else
+by the next smaller one that does), shown as large as fits; the interface
+takes the largest of the game's sizes that fits that screen. The scale and
+the full screen are chosen in the settings menu, so the page (`'_rpg'`, the
+book's right page, at `+0x3fc` of the book) shows neither: once the book has
+laid the page out (`0x006da010`, thiscall on the book), the patch hides the
+box `'full'`, the resolution's slider `'reso'` and the line above it, and
+moves the rest up into the box's row. The controls stay in the page, so the
+game's code that sets them is untouched.
 
-The slider cannot take more stops: its class (vtable `0x0093af68`, made by
-`0x006d68c0`) has five pin windows (`'pin0'` to `'pin4'`) at fixed offsets
-in the object, its track is drawn with five notches, and a click sets its
-value to the pin's number (`0x006d3e49`: (pin + `minv`) × `scal`). So it
-offers at most five scales (dropping 1.5x, then 2.5x, when more fit),
-spread over the stops (three at 0, 2 and 4); a stop between them takes the
-nearest scale.
+The page's 3D mode (`'rend'`: hardware or software; here Direct3D is always
+drawn by DirectDraw, so it means nothing) is the filter's choice, nearest or
+linear.
 
-The page keeps the slider's value, which the game takes for the interface
-size: the graphics page at `+0x89c` (set from the size setting at
-`0x006d0623`; taken in the page's handler of changes at `0x006d2c60`, which
-for `'reso'` has the current screen change to that size, its method at
-vtable `+0x70`, then keeps the size in effect there and shows that stop,
-`'pin0'` + the value), the main menu's settings page at `+0x2b8` (set at
-`0x006dbbd8`, taken at `0x006dbf8e`). The patch gives the slider the stop of
-the scale in effect; where the game takes it, it changes to the scale
-itself (the game screen and its interface size) and leaves the game the
-size in effect, so that the game changes nothing more; then it puts the
-stop back for the game to show. Outside the game screen (the menus) the
-size setting is kept at the interface size for the scale, from the message
-loop.
+Outside the game screen (the menus) the size setting is kept at the
+interface size for the scale, from the message loop.
 
 - A radio group is made by `0x006d5eb0` (thiscall: the page's name, the
   group's): each button's
@@ -244,8 +237,8 @@ loop.
   parted by `*`). At `0x006d66a1` the group has been given the variable it
   shows and sets (`+0xc0`, for `'rend'` `0x009b6840`). The title shown is
   the one the page's builder looks up after making a control (`0x006d51d2`,
-  the control's name at `[ebp-0x2c]`); the patch gives the group and the
-  slider titles of their own.
+  the control's name at `[ebp-0x2c]`); the patch gives the group a
+  title of its own.
 - A chosen button sets the variable (`0x0058ecb0`) and sends `'stat'` to the
   page, whose handler compares the control's name with `'rend'` at
   `0x006d2e52`. The patch sets the filter there (config.json's `filter`),
@@ -266,12 +259,6 @@ loop.
   (with the interface size for it, and a smaller scale if the chosen one
   no longer fits).
 
-The slider's value under it is looked up among the options' texts
-(`0x0042ee50`, the slider's stop as the number; the result in `eax` at
-`0x006d9adc`). The game's own texts, `640x480` to `1600x1200` (in
-`Data/text.{}`), become the scale at that stop and the game screen's size
-at it: `1.5x (1280x720)`. The label sizes itself to its text.
-
 The patch's own texts are in the language of the game's texts
 (`app/src/patches/tropico2/lang.rs`): the program keeps no number for it, so it is the
 language whose common short words `Data/text.{}` holds most often.
@@ -281,9 +268,8 @@ language whose common short words `Data/text.{}` holds most often.
 `resolution` in `config.json` (shared with Tropico, where it is a size):
 for Tropico 2 the size the game screen is a scale of. `window` takes the
 window's (the screen's in full screen, the page's in a browser) and follows
-it; WxH takes that; `off` keeps the game's own sizes and 4:3 (the slider
-then picks the interface size, as in the game). `game_scale` is the scale,
-`filter` the filter; the graphics page writes both.
+it; WxH takes that; `off` keeps the game's own sizes and 4:3. `game_scale` is
+the scale, `filter` the filter, which the graphics page writes too.
 
 `interface` (50 to 100) is how much of the game screen the interface size may
 take, in per cent: it is the largest of the game's five whose width and height
@@ -291,8 +277,6 @@ are within that part of the screen's, at least 640x480. 100 is the largest
 that fits. As the sizes are few, several values give the same one: at
 1920x1080, 100 and 95 give 1280x1024, 75 to 90 give 1024x768, 60 and 70
 800x600, 50 640x480. A change in the settings menu is taken like a new window
-size: after half a second, laying the game screen out anew. The settings'
-pages of the game do not offer it: a slider has five fixed stops with labels
-of the sizes' art, and the page has no room for a further row.
+size: after half a second, laying the game screen out anew.
 
-`split_hud` is the HUD in two parts (above).
+`split_hud` is the HUD in two parts (above), on by default.

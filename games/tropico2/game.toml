@@ -93,32 +93,22 @@ hooks = [
     0x008d11d0, # fullscreen: the game goes into a window
     0x006c1d20, # scroll: the world's view takes its scroll step
     0x006cfe00, # scroll: the screen looks whether the pointer is at an edge
+    0x006da010, # resolution: a page of the settings is laid out
+    0x006c4600, # menu: the game's menu is made
+    0x006c5550, # menu: and destroyed
+    0x006c3170, # menu: a button of it is clicked
     0x008b93f0, # scroll: the Direct3D device's "reduced graphics shifting" is toggled
 ]
 points = [
     0x006a7fda, # resolution: the game screen's layout sizes the HUD's part
     0x006a80af, # resolution: and the world's
-    0x006d9adc, # resolution: a slider's value text, just looked up
+    0x006c3164, # menu: the game's menu is laid out
     0x006d51d7, # resolution: a settings control's title, just looked up
     0x006d656f, # resolution: a radio button's text, just looked up
     0x006d2129, # resolution: a control's status-line text, just looked up
     0x006d66a1, # resolution: a radio group is given its variable
     0x006d2e52, # resolution: the settings page's handler of changes, at 'rend'
-    0x006d0629, # resolution: the graphics page has set its slider's value from the size in effect
-    0x006d2c98, # resolution: the graphics page takes its slider's value
-    0x006d2cd5, # resolution: and has changed to it
-    0x006dbbde, # resolution: the menu's settings page has set its slider's value
-    0x006dbfa4, # resolution: the menu's settings page takes its slider's value
-    0x006dbfd2, # resolution: and has changed to it
     0x008d0d0d, # fullscreen: the start-up reads the full screen preference
-    0x006d0601, # fullscreen: the graphics page reads it to tick its box
-    0x006d0608, # fullscreen: and has
-    0x006d2fb7, # fullscreen: the graphics page reads it after a click on the box
-    0x006d2fbe, # fullscreen: and has
-    0x006dbbee, # fullscreen: the menu's settings page reads it to tick its box
-    0x006dbbf5, # fullscreen: and has
-    0x006dc0de, # fullscreen: the menu's settings page reads it after a click on the box
-    0x006dc0e5, # fullscreen: and has
     0x008b9504, # scroll: the device reads "reduced graphics shifting" (no edge scrolling)
     0x008b950b, # scroll: and has
     0x008b95b8, # scroll: again

@@ -1,7 +1,33 @@
-# Tropico 2: the full screen box, and text fields
+# Tropico 2: the menu's entry, full screen, and text fields
 
-What `app/src/patches/tropico2/fullscreen.rs` and `textedit.rs` change and
-why. Addresses are in `Tropico2.exe` (GOG 2.1.0.14).
+What `app/src/patches/tropico2/menu.rs`, `fullscreen.rs` and `textedit.rs`
+change and why. Addresses are in `Tropico2.exe` (GOG 2.1.0.14).
+
+## "Recomp Options" in the game's menu
+
+The menu (Esc) is a window (vtable `0x0093a5b4`) with five buttons as
+members, each `0xc4` bytes: `+0xec` quit, `+0x1b0` save, `+0x274` resume,
+`+0x338` load, `+0x3fc` settings.
+
+- The constructor, `0x006c4600`, makes each button (`0x008dc9b0`, then the
+  vtable `0x0093496c`), gives it its name and place (`0x008dd820`), picture
+  and style, and a behaviour (`0x008ea680`) that is put into the window's
+  list at `+0x6c`. The patch makes a sixth on the game's heap the same way,
+  and destroys it before the menu's destructor (`0x006c5550`).
+- `0x006c2f70` lays the menu out by the names, from the interface's data.
+  After its last button (`0x006c3164`) the patch lays its own out with the
+  first one's name, second from the top, and spreads the six evenly between
+  the first and the last.
+- `0x006c3170` is told of clicks (`'clic'` and the button). For the new one
+  the settings menu is opened (as by F12) and the game's closed as by Esc
+  (`0x008d8d40` with `'resu'`): left open, it would keep its size when the
+  game screen changes.
+
+The panel's picture is black where its buttons are in the stock layout. With
+the buttons elsewhere that showed as black stripes. So after the panel has
+drawn itself (`0x008dffb0`) it is drawn again for each of those places, moved
+so that the plain rows between Quit and Resume lie there, and clipped to the
+button's rectangle (its whole width would double the nail at the left).
 
 ## Full screen
 
@@ -16,21 +42,18 @@ set to 640 x 480 x 16 bpp"). Its two switches:
 - `0x008d11d0` (thiscall: width and height, 0 for the current): a window
   of that size (the second kind of mode); sets it to 0.
 
-The Full Screen box, on the settings' graphics page in the game and on the
-settings page of the main menu, calls the first when ticked and the second
-when not (returning to `0x006d2fa3`/`0x006d2fb5` and
-`0x006dc0ca`/`0x006dc0dc`), then reads the preference to tick itself
-(`0x006d2fb7`, `0x006dc0de`); the pages read it when they are built
-(`0x006d0601`, `0x006dbbee`). `0x00867540` toggles between the two.
+The settings' graphics page has a box for it, which the patch hides, as the
+settings menu has the full screen ([tropico2-resolution.md](tropico2-resolution.md)).
+`0x00867540` toggles between the two.
 
-So, as for Tropico ([tropico1-options.md](tropico1-options.md)), the game
-always stays in its full screen, and the box is the host's full screen
-(`rc_display.fullscreen`, and config.json): those calls from the box (and
-the toggle) set the host's and do nothing else; any other call for a window
-gets the game's full screen; the pages read the host's state; and the
-start-up, which reads the preference first when it makes the game's window
-(`0x008d0d0d`), finds 1, so that an ini file saved with `FullScreen=0`
-starts too. On Android the box stays ticked.
+So the game always stays in its full screen: the toggle switches the host's
+(`fullscreen` in config.json) and does nothing else; any other call for a
+window gets the game's full screen; and the start-up, which reads the
+preference first when it makes the game's window (`0x008d0d0d`), finds 1, so
+that an ini file saved with `FullScreen=0` starts too.
+
+An older settings page (`0x006dbba0`, with a box and a slider of its own) is
+only made when the interface's data lacks the book's; the GOG release has it.
 
 ## Text fields
 

@@ -7,6 +7,7 @@
 
 mod fullscreen;
 mod lang;
+mod menu;
 mod resolution;
 mod scroll;
 mod textedit;
@@ -20,6 +21,7 @@ pub fn register() {
     textedit::register();
     fullscreen::register();
     scroll::register();
+    menu::register();
 }
 
 /// Nothing of the game's data is changed ahead: the patches write what they need as it runs.

@@ -23,15 +23,14 @@ pub enum Text {
     /// Their texts in the status line.
     NearestHint,
     LinearHint,
-    /// The title of the scale's slider (that was the resolution's).
-    Scale,
-    ScaleHint,
     /// The graphics page's box that was "Reduced Graphics Shifting".
     NoEdgeScroll,
     NoEdgeScrollHint,
+    /// The button in the game's menu that opens the settings menu.
+    RecompOptions,
 }
 
-const TEXTS: usize = Text::NoEdgeScrollHint as usize + 1;
+const TEXTS: usize = Text::RecompOptions as usize + 1;
 
 struct Language {
     /// Its own name, for the title.
@@ -100,19 +99,6 @@ fn texts(text: Text) -> [&'static str; LANGUAGES.len()] {
             "La schermata di gioco è scalata alla finestra in modo morbido.*\
              Uniforme a ogni scala, ma più morbida.",
         ],
-        Text::Scale => ["Scale", "Skalierung", "Escala", "Échelle", "Scala"],
-        Text::ScaleHint => [
-            "The game screen is the window's size divided by the scale.*\
-             The interface takes the largest size that fits it.",
-            "Der Spielbildschirm ist die Fenstergröße geteilt durch die Skalierung.*\
-             Die Oberfläche nimmt die größte Größe, die hineinpasst.",
-            "La pantalla de juego es el tamaño de la ventana dividido por la escala.*\
-             La interfaz toma el mayor tamaño que cabe en ella.",
-            "L'écran de jeu est la taille de la fenêtre divisée par l'échelle.*\
-             L'interface prend la plus grande taille qui y tient.",
-            "La schermata di gioco è la dimensione della finestra divisa per la scala.*\
-             L'interfaccia prende la dimensione più grande che vi entra.",
-        ],
         Text::NoEdgeScroll => [
             "No Edge Scrolling",
             "Kein Rand-Scrollen",
@@ -131,6 +117,13 @@ fn texts(text: Text) -> [&'static str; LANGUAGES.len()] {
              La faire glisser la déplace toujours\u{a0}; au doigt, le bord est désactivé.",
             "La mappa non scorre quando il mouse è sul bordo dello schermo.*\
              Trascinarla la sposta sempre; al tocco il bordo è comunque disattivato.",
+        ],
+        Text::RecompOptions => [
+            "Recomp Options",
+            "Recomp-Optionen",
+            "Opciones de Recomp",
+            "Options Recomp",
+            "Opzioni Recomp",
         ],
     }
 }
@@ -219,10 +212,9 @@ mod tests {
                 Text::Nearest,
                 Text::NearestHint,
                 Text::LinearHint,
-                Text::Scale,
-                Text::ScaleHint,
                 Text::NoEdgeScroll,
                 Text::NoEdgeScrollHint,
+                Text::RecompOptions,
             ] {
                 assert!(!encode(texts(text)[i]).contains(&b'?'));
             }

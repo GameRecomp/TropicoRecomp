@@ -15,6 +15,7 @@ use rc_runtime::cpu::{ECX, ESP};
 use rc_runtime::dispatch::on_point;
 use rc_runtime::process::PATCH_VARS;
 
+use super::super::menu;
 use super::super::{
     W_HEIGHT, W_NAME, W_PLACE, W_RECT, W_SHOWN, W_WIDTH, call, call_method, children, guest_fns,
     hook, int, local, name, original, parent, preserving, rect, with_parents,
@@ -530,7 +531,7 @@ guest_fns! {
             Some((_, piece, how)) if piece > 8 * TILE_EDGE && piece < total => {
                 draw_wider(c, w, how, piece, total);
             }
-            _ => original(c, IMAGE_DRAW),
+            _ => draw_mended(c, w, &menu::holes(w)),
         }
     }
 }
@@ -576,6 +577,48 @@ pub fn draw_copies(c: &mut Cpu, w: u32, parts: &[Copy]) {
         }
     }
     *COPY.get() = None;
+}
+
+/// Rows of a window's picture shown over others: where from and where to (from the window's top),
+/// and how many.
+pub struct Rows {
+    pub from: i32,
+    pub to: i32,
+    pub count: i32,
+    /// The columns: the first, and the one after the last.
+    pub columns: (i32, i32),
+}
+
+/// Draw a window's picture, where the game has just entered its drawing, and parts of some rows
+/// once more over others.
+fn draw_mended(c: &mut Cpu, w: u32, over: &[Rows]) {
+    let esp = c.r[ESP];
+    let entry = [ld32(esp), ld32(esp + 4), ld32(esp + 8)];
+    original(c, IMAGE_DRAW);
+    if over.is_empty() {
+        return;
+    }
+    let own @ (x, y, width, height) = rect(w);
+    let clip = [0, 4, 8, 12].map(|i| int(entry[2] + i));
+    for rows in over {
+        let top = (y + rows.to).max(clip[1]);
+        let bottom = (y + rows.to + rows.count).min(clip[3]);
+        let left = (x + rows.columns.0).max(clip[0]);
+        let right = (x + rows.columns.1).min(clip[2]);
+        if top >= bottom || left >= right {
+            continue;
+        }
+        c.r[ESP] = esp;
+        for (at, v) in (esp..).step_by(4).zip(entry) {
+            st32(at, v);
+        }
+        set(w + W_RECT, [x, y + rows.to - rows.from, width, height]);
+        set(VAR_CLIP, [left, top, right, bottom]);
+        st32(esp + 8, VAR_CLIP);
+        c.r[ECX] = w;
+        original(c, IMAGE_DRAW);
+    }
+    set(w + W_RECT, own.into());
 }
 
 pub fn register() {

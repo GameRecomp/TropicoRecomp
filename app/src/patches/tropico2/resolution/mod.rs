@@ -18,13 +18,12 @@
 //!   from the start, and the lookup finds them whatever the size wanted is now.
 //! - The HUD's and the world's part of the game screen: [`hud`].
 //! - Dialogs in the middle, and the pointer over what is drawn elsewhere: [`dialogs`].
-//! - On the settings' pages the resolution's slider becomes a scale, and the 3D mode's choice
-//!   the filter's: [`pages`].
+//! - The settings' graphics page has no resolution and no full screen, which the settings menu
+//!   has, and the 3D mode's choice there becomes the filter's: [`pages`].
 //!
 //! The settings' resolution gives the size wanted: a size, the window's or the screen's,
-//! following it, or none for the game's own; `game_scale` the scale and `filter` the filter,
-//! which the graphics page writes. What the game does at each place is in
-//! docs/notes/tropico2-resolution.md.
+//! following it, or none for the game's own; `game_scale` the scale and `filter` the filter. What
+//! the game does at each place is in docs/notes/tropico2-resolution.md.
 
 mod dialogs;
 mod hud;
@@ -41,6 +40,7 @@ use super::{call, call_method, guest_fns, hook, original, preserving};
 use sizes::{SIZE_SETTING, STOCK, changed, setting, size_of};
 
 pub use dialogs::{drawn_by, is_open_hud, on_hud, pointer};
+pub use hud::{Rows, place};
 
 /// The setting's width and height (cdecl, the setting as their argument).
 const WIDTH_OF: u32 = 0x0086_7480;
@@ -152,7 +152,6 @@ fn reshape(c: &mut Cpu, shape: Option<(u32, u32)>) {
     let interface = pages::interface();
     *sizes::WANTED.get() = shape;
     *sizes::INTERFACE.get() = interface;
-    pages::forget_labels();
     let Some(slot) = slot else {
         return;
     };
