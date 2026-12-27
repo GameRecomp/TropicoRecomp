@@ -130,7 +130,7 @@ tools; a translated game is never uploaded.
 2. Run the scenarios, the difftest and `tools/audit`.
 3. Push a tag `vX.Y.Z`: `release.yml` builds every system (`programs.yml`) and makes the GitHub release.
 
-`ci.yml` and `pages.yml` run by hand (Actions, "Run workflow") for now.
+`ci.yml` runs on every push to `main`; `pages.yml` runs by hand (Actions, "Run workflow") for now.
 
 ## Commits
 
