@@ -479,12 +479,13 @@ fn off_centre() -> Option<(i32, i32)> {
     let (w, h) = slot_size(slot);
     let row = (slot * VIEW_SIZES * 4) as usize;
     let [left, top, right, bottom] = *STATE.get().views.get(row..)?.first_chunk()?;
-    (slot == 4 && (w, h) != STOCK).then(|| {
-        (
-            (w as i32 - (right - left + 1) as i32) / 2,
-            (h as i32 - (bottom - top + 1) as i32) / 2,
-        )
-    })
+    if slot != 4 || (w, h) == STOCK {
+        return None;
+    }
+    Some((
+        (w as i32 - (right - left + 1) as i32) / 2,
+        (h as i32 - (bottom - top + 1) as i32) / 2,
+    ))
 }
 
 /// Takes the layout for the settings, the state and the resolution now.

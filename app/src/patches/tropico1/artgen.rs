@@ -535,7 +535,7 @@ fn master_scale(c: &Container, m: &Container, font_scale: f64) -> Option<f64> {
             masters += i64::from(t.x) + t.w as i64;
         }
     }
-    (own != 0 && masters != 0).then(|| font_scale * own as f64 / masters as f64)
+    (own != 0 && masters != 0).then_some(font_scale * own as f64 / masters as f64)
 }
 
 /// How much higher the capitals of the master are, copied as they are.
