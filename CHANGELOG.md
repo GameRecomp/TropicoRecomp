@@ -7,13 +7,14 @@
 
   | | Linux x86-64 | Firefox |
   |---|---|---|
-  | Tropico | 32.9 -> 19.9 | 55 -> 31 |
-  | Tropico 2 | 30.3 -> 20.5 | 57 -> 38 |
-  | Tropico 2, scrolling | 37.5 -> 15.7 | 133 -> 33 |
+  | Tropico | 32.9 -> 12.3 | 55 -> 29 |
+  | Tropico 2 | 30.3 -> 18.3 | 57 -> 37 |
+  | Tropico 2, scrolling | 37.5 -> 15.4 | 133 -> 31 |
 
-  Tropico's ground and sprites are drawn by our own code, to the same pixels. Tropico 2's world stays on the graphics
-  card while the map scrolls, in fewer draw calls. Translated code computes fewer flags. Not measured on other systems, with
-  a real graphics card, or in a large late game. Games are translated again at their next start.
+  Tropico's ground and sprites are drawn by our own code, to the same pixels, and on all cores (here 8; in a browser on
+  one): the larger the window, the more it helps. Tropico 2's world stays on the graphics card while the map scrolls, in
+  fewer draw calls. Translated code computes fewer flags, and does its floating point itself. Not measured on other
+  systems, with a real graphics card, or in a large late game. Games are translated again at their next start.
 - **Fixed in Tropico 2**: sand, grass and water met in hard, jagged tiles; the borders are soft now, as the game means them.
 
 ## 1.0.0 (2026-12-27)
