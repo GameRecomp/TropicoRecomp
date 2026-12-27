@@ -106,7 +106,7 @@ fn five(c: u32) -> u32 {
 }
 
 /// A 5-6-5 pixel as 0x00RRGGBB.
-fn from_565(v: u32) -> u32 {
+pub fn from_565(v: u32) -> u32 {
     let g = (v >> 5) & 63;
     five((v >> 11) & 31) << 16 | (g << 2 | g >> 4) << 8 | five(v & 31)
 }
@@ -243,23 +243,6 @@ impl Surface {
                 }
             }
         }
-    }
-
-    /// A 16-bit surface as 0xAARRGGBB pixels to lie over the world on the hardware, clear where
-    /// it shows that.
-    pub fn convert_over(&self, out: &mut [u32]) {
-        let width = self.w as usize;
-        self.in_bands(out, &|first, band| {
-            self.convert_rows(None, first, band);
-            for (y, row) in (first..).zip(band.chunks_exact_mut(width)) {
-                let start = self.pixels + y as u32 * self.pitch;
-                let source = bytes(start, 2 * width).as_chunks::<2>().0;
-                for (o, p) in row.iter_mut().zip(source) {
-                    let shows = u16::from_le_bytes(*p) == WORLD_KEY;
-                    *o = if shows { 0 } else { *o | 0xff00_0000 };
-                }
-            }
-        });
     }
 
     /// A picture of 0x00RRGGBB pixels into the surface, from its top left.

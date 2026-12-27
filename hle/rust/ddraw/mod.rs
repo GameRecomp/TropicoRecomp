@@ -13,6 +13,7 @@
 
 mod blit;
 mod d3d;
+mod over;
 
 use crate::api::*;
 use crate::gdi32;
@@ -109,6 +110,7 @@ struct Display {
     directdraw: usize,
     shown: Shown,
     frame: Vec<u32>,
+    over: over::Over,
     /// A frame waiting to be drawn, since when.
     pending: Option<u64>,
     frames: u32,
@@ -134,6 +136,7 @@ static DISPLAY: Mutex<Display> = Mutex::new(Display {
         at: 0,
     },
     frame: Vec::new(),
+    over: over::Over::new(),
     pending: None,
     frames: 0,
     extra_mode: (0, 0),
@@ -490,10 +493,16 @@ fn draw_over(s: &Surface) -> bool {
     let mut d = display();
     let mut frame = std::mem::take(&mut d.frame);
     frame.resize((s.w * s.h) as usize, 0);
-    s.convert_over(&mut frame);
-    let shown = rc_platform::present_over(s.picture, &frame, s.w as i32, s.h as i32);
+    let size = (s.w as i32, s.h as i32);
+    if !rc_platform::over_is_kept(size) {
+        d.over.forget();
+    }
+    let parts = d.over.update(s, &mut frame);
+    let shown = rc_platform::present_over(s.picture, &frame, size, &parts);
     d.frame = frame;
-    if shown {
+    if !shown {
+        d.over.forget();
+    } else {
         d.shown.pixels.clear();
         d.shown.at = clock::peek_ms();
     }

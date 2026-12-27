@@ -134,6 +134,47 @@ pub fn gpu_texture(argb: &[u32], width: i32, height: i32, pitch: usize) -> u32 {
     keep(t)
 }
 
+/// The widest and highest a texture can be, as far as known.
+pub fn gpu_largest_texture() -> i32 {
+    // SAFETY: our renderer.
+    let most = unsafe {
+        SDL_GetNumberProperty(
+            SDL_GetRendererProperties(video().renderer),
+            SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER,
+            0,
+        )
+    };
+    most.clamp(0, i32::MAX.into()) as i32
+}
+
+/// A texture to be filled part by part ([`gpu_update`]): its id, or 0.
+pub fn gpu_sheet(width: i32, height: i32) -> u32 {
+    let Some(t) = make(SDL_TEXTUREACCESS_STATIC, width, height) else {
+        return 0;
+    };
+    // SAFETY: a new texture.
+    unsafe {
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    }
+    keep(t)
+}
+
+/// New pixels (0xAARRGGBB, row after row) for a part (x, y, width, height) of a texture.
+pub fn gpu_update(id: u32, argb: &[u32], (x, y, w, h): (i32, i32, i32, i32)) {
+    let t = texture(id);
+    if t.is_null() || !holds(argb, w, h, w.max(0) as usize) {
+        return;
+    }
+    let (width, height) = size_of_texture(t);
+    if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height {
+        return;
+    }
+    let part = SDL_Rect { x, y, w, h };
+    // SAFETY: a texture of ours, a part inside it, and the part's pixels.
+    unsafe { SDL_UpdateTexture(t, &part, argb.as_ptr().cast(), w * 4) };
+}
+
 /// Free a texture or a picture.
 pub fn gpu_free(id: u32) {
     let t = texture(id);
@@ -300,33 +341,56 @@ pub fn gpu_read(picture: u32, xrgb: &mut [u32], pitch: usize) -> bool {
     true
 }
 
-/// Show a picture with `argb` (as large) over it. False if that cannot be done, as with a
-/// filter that needs the frame's own pixels.
-pub fn present_over(picture: u32, argb: &[u32], width: i32, height: i32) -> bool {
+/// Whether the frame last shown over a picture was of this size, and is kept.
+pub fn over_is_kept(size: (i32, i32)) -> bool {
+    let hw = HARDWARE.get();
+    !hw.over.is_null() && hw.over_size == size
+}
+
+/// Show a picture with `argb` (of `size`, the picture's) over it. If that is kept
+/// ([`over_is_kept`]), only its `parts` (x, y, width, height) are new; else they are all of it.
+/// False if it cannot be shown, as with a filter that needs the frame's own pixels.
+pub fn present_over(
+    picture: u32,
+    argb: &[u32],
+    size: (i32, i32),
+    parts: &[(i32, i32, i32, i32)],
+) -> bool {
     let under = texture(picture);
+    let (width, height) = size;
+    let pitch = width.max(0) as usize;
     if under.is_null()
-        || size_of_texture(under) != (width, height)
-        || !holds(argb, width, height, width.max(0) as usize)
-        || !video().shows_layers((width, height))
+        || size_of_texture(under) != size
+        || !holds(argb, width, height, pitch)
+        || !video().shows_layers(size)
     {
         return false;
     }
+    let kept = over_is_kept(size);
     let hw = HARDWARE.get();
-    if hw.over.is_null() || hw.over_size != (width, height) {
+    if !kept {
         if !hw.over.is_null() {
             // SAFETY: a texture of ours.
             unsafe { SDL_DestroyTexture(hw.over) };
         }
-        hw.over = make(SDL_TEXTUREACCESS_STREAMING, width, height).unwrap_or(null_mut());
-        hw.over_size = (width, height);
+        hw.over = make(SDL_TEXTUREACCESS_STATIC, width, height).unwrap_or(null_mut());
+        hw.over_size = size;
         if hw.over.is_null() {
             return false;
         }
         // SAFETY: a new texture.
         unsafe { SDL_SetTextureBlendMode(hw.over, SDL_BLENDMODE_BLEND) };
     }
-    // SAFETY: a texture of this size, and that many pixels.
-    unsafe { SDL_UpdateTexture(hw.over, null(), argb.as_ptr().cast(), width * 4) };
+    for &(x, y, w, h) in parts {
+        let within = x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height;
+        if !within {
+            continue;
+        }
+        let part = SDL_Rect { x, y, w, h };
+        let from = &argb[y as usize * pitch + x as usize..];
+        // SAFETY: a texture of this size, and the pixels of a part inside it.
+        unsafe { SDL_UpdateTexture(hw.over, &part, from.as_ptr().cast(), width * 4) };
+    }
     video().present_layers([under, hw.over]);
     true
 }
