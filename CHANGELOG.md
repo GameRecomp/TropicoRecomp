@@ -10,13 +10,16 @@ One program for both games, and Rust throughout.
 - **Settings menu** over the running game (F12): resolution as a factor of the window or as a size, size of the games'
   interface, frame limit, mouse pointer, skipping the intro, the frame rate shown.
 - **A smaller interface** (50 to 100 %) for more view of the island, and the panel in two parts with the island between
-  them. In Tropico it then keeps its shape on a wide screen; in Tropico 2 the largest of the game's five sizes that fits
-  is taken.
+  them (in Tropico always on a wide screen, in Tropico 2 a setting). In Tropico 2 the largest of the game's five sizes
+  that fits is taken.
+- **Nothing is stretched any more**: Tropico's menus, setup pages, movies and loading screens keep their shape on a wide
+  screen, with black at the sides, and its panel does too.
 - **Filters** for enlarging the picture: pixel exact, smooth, bicubic, Lanczos, xBR, FSR, scanlines, CRT.
 - **Gamepad**: pointer, clicks, scrolling, wheel and the menu.
 - **Screenshots** as PNG (Print or F11), a choice of the pointer's size.
 - **Faster**: vector instructions for MMX, block copies, fewer flags computed, frames shown without a copy.
 - **Fixed in Tropico 2**: the view of a chosen building was black on large screens, and the map could not be dragged then.
+- **Fixed in Tropico**: the credits crashed at resolutions beyond the game's own.
 - Touch works as before.
 
 Saved games stay where they were (`tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` in your data folder). Settings are

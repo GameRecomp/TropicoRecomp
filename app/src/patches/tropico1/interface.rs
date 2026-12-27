@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! A smaller interface on the island, and one that keeps its shape on a wide screen (the settings
-//! `interface` and `split_hud`). What the game does at each place is in
+//! Menus and an interface that keep their shape on a wide screen, and a smaller interface on the
+//! island (the setting `interface`). What the game does at each place is in
 //! docs/notes/tropico1-interface.md.
 //!
 //! The game lays everything out on a virtual screen of 3200 x 2400 and turns that into pixels by a
@@ -11,13 +11,13 @@
 //! right part, which they lie on, and every other window keeps to the middle. The art comes from a
 //! second set in the user folder, made for the size the 3200 x 2400 units have.
 //!
-//! The menus keep the game's own layout, and so does the island with an interface of 100 % (with
-//! the panel in one part).
+//! The menus fill the screen's height, with black beside them. On a screen of 4:3 or 5:4 they keep
+//! the game's own layout, and so does the island with an interface of 100 %.
 
 use rc_hle::api::{Global, arg, ld8, ld16, ld32, ret, st16, st32};
 use rc_hle::user32::input::add_pump_hook;
-use rc_runtime::cpu::{Cpu, EAX, ECX, EDX, ESP};
-use rc_runtime::dispatch::{GuestFn, hook};
+use rc_runtime::cpu::{Cpu, EAX, EBP, ECX, EDX, ESP};
+use rc_runtime::dispatch::{GuestFn, hook, on_point};
 use rc_runtime::imports::call_guest;
 use rc_runtime::mem::slice;
 use rc_runtime::process::PATCH_VARS;
@@ -102,6 +102,13 @@ const DRAW_WINDOW: u32 = 0x004e_80d0;
 const DRAW_PARTS: u32 = 0x004e_81a0;
 const NEXT_PART: u32 = 0x004e_7150;
 
+/// Draws what is marked for drawing: a list of rectangles (left, top, right and bottom in pixels).
+/// While `WANT_WHOLE` is set, after a change of the page, it waits until the first of them is the
+/// whole screen.
+const DRAW: u32 = 0x004e_62d0;
+const MARKED: u32 = 0x0060_a67c;
+const WANT_WHOLE: u32 = 0x0061_aec4;
+
 /// The two digits a slot's art has in its files' names: a string for each slot.
 const ART_DIGITS: u32 = 0x005a_12d8;
 /// Read every picture again, and work out the measures of the fonts that depend on the factors, as
@@ -153,15 +160,18 @@ struct Layout {
     /// The virtual screen.
     width: i32,
     height: i32,
+    /// The art for it.
+    set: &'static art::Set,
 }
 
 impl Layout {
     /// The layout for a screen: an interface of `percent` of the largest that fits, or `None` for
     /// the game's own.
-    fn of(screen: Size, percent: i32, split: bool) -> Option<Layout> {
+    fn of(screen: Size, percent: i32) -> Option<Layout> {
         let (w, h) = (f64::from(screen.0), f64::from(screen.1));
-        let wide = screen.0 * 3 > screen.1 * 4;
-        if percent >= 100 && !(split && wide) {
+        // (5:4 is one of the game's own shapes.)
+        let own = (1.25..=4.0 / 3.0).contains(&(w / h));
+        if percent >= 100 && own {
             return None;
         }
         let fit = (w / f64::from(WIDTH)).min(h / f64::from(HEIGHT));
@@ -173,6 +183,11 @@ impl Layout {
             scale: scale as f32,
             width: units(w),
             height: units(h),
+            set: if percent >= 100 {
+                &art::WHOLE
+            } else {
+                &art::ISLAND
+            },
         })
     }
 
@@ -262,15 +277,13 @@ pub fn virtual_screen() -> Option<(i32, i32)> {
 
 /// The layout for the settings and the resolution in effect.
 fn wanted() -> Option<Layout> {
-    if !STATE.get().on_island {
-        return None;
-    }
-    let d = rc_platform::display_get();
-    Layout::of(
-        slot_size(slot_now()?),
-        d.interface.clamp(50, 100),
-        d.split_hud,
-    )
+    // (The menus fill the screen's height.)
+    let percent = if STATE.get().on_island {
+        rc_platform::display_get().interface.clamp(50, 100)
+    } else {
+        100
+    };
+    Layout::of(slot_size(slot_now()?), percent)
 }
 
 fn number(w: u32) -> u16 {
@@ -431,6 +444,9 @@ fn set_numbers(l: Option<Layout>) {
         // SAFETY: a constant in the game's data, which is in memory.
         unsafe { slice(at, 8) }.copy_from_slice(&rate.to_le_bytes());
     }
+    if let Some(l) = l {
+        st32(VAR_DIGITS, l.set.digits());
+    }
     for (i, &d) in (0u32..).zip(&s.digits) {
         st32(ART_DIGITS + 4 * i, if l.is_some() { VAR_DIGITS } else { d });
     }
@@ -490,7 +506,7 @@ unsafe fn arrange(c: *mut Cpu, when: When) {
             "interface: {w}x{h} pixels of {}x{}, the virtual screen {}x{}",
             l.screen.0, l.screen.1, l.width, l.height
         );
-        if make_art(&art::ISLAND, (w, h)) {
+        if make_art(l.set, (w, h)) {
             relist_loose(c);
         }
     } else {
@@ -503,7 +519,7 @@ unsafe fn arrange(c: *mut Cpu, when: When) {
         return;
     }
     keeping_cpu(c, |c| {
-        if from.map(|l| l.art()) != to.map(|l| l.art()) {
+        if from.map(|l| (l.set, l.art())) != to.map(|l| (l.set, l.art())) {
             call_guest(c, RELOAD_ART, &[]);
             call_guest(c, RELOAD_FONTS, &[]);
         }
@@ -536,7 +552,7 @@ unsafe extern "C" fn enter_state(c: *mut Cpu) {
 unsafe extern "C" fn pump(c: *mut Cpu) {
     // (While the display is at the slot's size, not on the way to another.)
     let shown = slot_now().is_some_and(|s| slot_size(s) == display_mode());
-    if STATE.get().on_island && shown && wanted() != STATE.get().layout {
+    if shown && wanted() != STATE.get().layout {
         arrange(c, When::Playing);
     }
 }
@@ -560,11 +576,7 @@ unsafe extern "C" fn load_window(c: *mut Cpu) {
     };
     let args = (*c).r[ESP] + 4;
     for (i, by) in [(0, dx), (1, dy)] {
-        // (-1: where the file says.)
-        let at = ld32(args + 4 * i);
-        if at != u32::MAX {
-            st32(args + 4 * i, at.wrapping_add_signed(by));
-        }
+        st32(args + 4 * i, ld32(args + 4 * i).wrapping_add_signed(by));
     }
     original(c, LOAD_WINDOW);
     let layout = STATE.get().layout;
@@ -733,6 +745,146 @@ unsafe extern "C" fn next_part(c: *mut Cpu) {
     }
 }
 
+/// A page that fills the game's screen marks that; it is the middle of a larger one here.
+unsafe extern "C" fn draw(c: *mut Cpu) {
+    if let Some(l) = STATE.get().layout.filter(|_| ld32(WANT_WHOLE) != 0) {
+        let first = ld32(MARKED);
+        let (x, y) = Place::Middle.offset(extra(Some(l)));
+        let side = |i: u32| ld32(first + 4 * i) as i32;
+        // (Less a pixel, for the rounding.)
+        if first != 0
+            && side(0) <= l.pixels(x) + 1
+            && side(1) <= l.pixels(y) + 1
+            && side(2) >= l.pixels(x + WIDTH) - 2
+            && side(3) >= l.pixels(y + HEIGHT) - 2
+        {
+            keeping_cpu(c, |c| {
+                call_guest(c, REDRAW_ALL, &[]);
+            });
+        }
+    }
+    original(c, DRAW);
+}
+
+/// Parts of the setup and credits pages that draw at places within their page, not of the screen:
+/// the lines and headings of two setup pages, and what is behind the credits.
+const DRAWN_IN_PAGE: [u32; 3] = [0x0049_3150, 0x0049_5190, 0x0043_9b30];
+/// The credits themselves: from the page's left edge, but the y is of the screen.
+const CREDITS: u32 = 0x0043_9b50;
+/// The logo behind the last of them is drawn, from the first on: its y (the second argument) is
+/// then so far down that at a high resolution it is no 16-bit number of pixels, and noise is
+/// drawn from memory the logo isn't in, until the game crashes.
+const CREDITS_LOGO: u32 = 0x0043_9c0f;
+/// The origin the drawing functions subtract from places before they are scaled, while a window
+/// that isn't at the screen's corner is drawn; where that window is in pixels they add again.
+const ORIGIN_ON: u32 = 0x0061_308c;
+const ORIGIN_X: u32 = 0x0060_a824;
+const ORIGIN_Y: u32 = 0x0060_a820;
+
+/// Such a part in the function that draws another setup page: its first and last instruction.
+const PAGE_LINES: [u32; 2] = [0x0049_4aef, 0x0049_4ee2];
+/// And in the one that draws the high scores, before it adds its links (on two ways). Its y (an
+/// argument, in the frame of ebp) is of the screen.
+const HIGH_SCORES: u32 = 0x0046_2d1d;
+const HIGH_SCORES_END: [u32; 2] = [0x0046_31d8, 0x0046_3251];
+const HIGH_SCORES_Y: u32 = 0x14;
+/// The calls that add them, with places of the page (the second and third argument) where the
+/// function takes the screen's; the window is in ecx.
+const HIGH_SCORES_LINKS: [u32; 2] = [0x0046_321a, 0x0046_3293];
+
+/// Places are of the page from here on: the origin at its corner. The one it was is returned.
+unsafe fn page_origin() -> Option<[u32; 2]> {
+    if STATE.get().layout.is_none() || ld32(ORIGIN_ON) == 0 {
+        return None;
+    }
+    let was = [ld32(ORIGIN_X), ld32(ORIGIN_Y)];
+    st32(ORIGIN_X, 0);
+    st32(ORIGIN_Y, 0);
+    Some(was)
+}
+
+unsafe fn screen_origin(was: Option<[u32; 2]>) {
+    if let Some([x, y]) = was {
+        st32(ORIGIN_X, x);
+        st32(ORIGIN_Y, y);
+    }
+}
+
+unsafe fn in_page<const N: usize>(c: *mut Cpu) {
+    let was = page_origin();
+    original(c, DRAWN_IN_PAGE[N]);
+    screen_origin(was);
+}
+
+static LINES_ORIGIN: Global<Option<[u32; 2]>> = Global::new(None);
+
+unsafe extern "C" fn page_lines(_: *mut Cpu) {
+    *LINES_ORIGIN.get() = page_origin();
+}
+
+unsafe extern "C" fn high_scores(c: *mut Cpu) {
+    let was = page_origin();
+    if let Some([_, dy]) = was {
+        let y = (*c).r[EBP] + HIGH_SCORES_Y;
+        st32(y, ld32(y).wrapping_sub(dy));
+    }
+    *LINES_ORIGIN.get() = was;
+}
+
+unsafe extern "C" fn high_scores_link(c: *mut Cpu) {
+    let (window, x) = ((*c).r[ECX], (*c).r[ESP] + 4);
+    for (at, by) in [(x, WIN_PLACES[1]), (x + 4, WIN_PLACES[1] + 4)] {
+        st32(at, ld32(at).wrapping_add(ld32(window + by)));
+    }
+}
+
+unsafe extern "C" fn page_lines_end(_: *mut Cpu) {
+    screen_origin(LINES_ORIGIN.get().take());
+}
+
+unsafe extern "C" fn in_page_0(c: *mut Cpu) {
+    in_page::<0>(c);
+}
+
+unsafe extern "C" fn in_page_1(c: *mut Cpu) {
+    in_page::<1>(c);
+}
+
+unsafe extern "C" fn in_page_2(c: *mut Cpu) {
+    in_page::<2>(c);
+}
+
+unsafe extern "C" fn credits(c: *mut Cpu) {
+    let was = page_origin();
+    if let Some([_, y]) = was {
+        st32(ORIGIN_Y, y);
+    }
+    original(c, CREDITS);
+    screen_origin(was);
+}
+
+/// As the credits scroll, what is right of the middle of the page is marked for drawing: x and y
+/// in ecx and edx, the right and the bottom as arguments, all of the page.
+const CREDITS_MARKED: u32 = 0x0043_991f;
+
+unsafe extern "C" fn credits_marked(c: *mut Cpu) {
+    let c = &mut *c;
+    let (dx, dy) = Place::Middle.offset(extra(STATE.get().layout));
+    let to = c.r[ESP];
+    for (at, by) in [(to, dx), (to + 4, dy)] {
+        st32(at, ld32(at).wrapping_add_signed(by));
+    }
+    c.r[ECX] = c.r[ECX].wrapping_add_signed(dx);
+    c.r[EDX] = c.r[EDX].wrapping_add_signed(dy);
+}
+
+/// Just below the screen is as good a place for it.
+unsafe extern "C" fn credits_logo(c: *mut Cpu) {
+    let below = STATE.get().layout.map_or(HEIGHT, |l| l.height) + 100;
+    let y = (*c).r[ESP] + 4;
+    st32(y, (ld32(y) as i32).min(below) as u32);
+}
+
 /// Whether something of the panel's picture is at a point of the virtual screen.
 unsafe fn on_panel(c: *mut Cpu, window: u32, x: u32, y: u32) -> bool {
     let Some(panel) = widgets(window).find(|&w| number(w) == PANEL) else {
@@ -773,8 +925,23 @@ pub fn register() {
         (DRAW_WINDOW, draw_window),
         (DRAW_PARTS, draw_parts),
         (NEXT_PART, next_part),
+        (DRAW, draw),
+        (DRAWN_IN_PAGE[0], in_page_0),
+        (DRAWN_IN_PAGE[1], in_page_1),
+        (DRAWN_IN_PAGE[2], in_page_2),
+        (CREDITS, credits),
     ] {
         hook(at, f);
+    }
+    on_point(CREDITS_MARKED, credits_marked);
+    on_point(CREDITS_LOGO, credits_logo);
+    on_point(PAGE_LINES[0], page_lines);
+    on_point(HIGH_SCORES, high_scores);
+    for at in HIGH_SCORES_LINKS {
+        on_point(at, high_scores_link);
+    }
+    for end in [PAGE_LINES[1], HIGH_SCORES_END[0], HIGH_SCORES_END[1]] {
+        on_point(end, page_lines_end);
     }
     *NEXT_ADD_WIDGET.get() = hook(ADD_WIDGET, add_widget);
     add_pump_hook(pump);
@@ -786,7 +953,6 @@ pub fn loaded() {
     let dwords = |at: u32, n: u32| (0..n).map(|i| ld32(at + 4 * i)).collect();
     s.views = dwords(VIEWS, SLOTS * VIEW_SIZES * 4);
     s.digits = dwords(ART_DIGITS, SLOTS);
-    st32(VAR_DIGITS, u32::from_le_bytes(*b"17\0\0"));
     set_numbers(None);
 }
 
@@ -795,22 +961,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_whole_interface_in_one_part_is_the_games_own() {
-        assert_eq!(Layout::of((1920, 1080), 100, false), None);
-        assert_eq!(Layout::of((1600, 1200), 100, true), None);
-        assert_eq!(Layout::of((1280, 1024), 100, true), None);
+    fn a_whole_interface_on_the_games_own_shapes_is_its_own() {
+        assert_eq!(Layout::of((1600, 1200), 100), None);
+        assert_eq!(Layout::of((1280, 1024), 100), None);
+        assert!(Layout::of((1280, 1024), 90).is_some());
     }
 
     #[test]
     fn units_are_square_and_fill_the_screen() {
-        let l = Layout::of((1920, 1080), 100, true).unwrap();
+        let l = Layout::of((1920, 1080), 100).unwrap();
         assert_eq!((l.width, l.height), (4267, 2400));
         assert_eq!(l.art(), (1440, 1080));
-        let l = Layout::of((1600, 1200), 50, false).unwrap();
+        let l = Layout::of((1600, 1200), 50).unwrap();
         assert_eq!((l.width, l.height), (6400, 4800));
         assert_eq!(l.art(), (800, 600));
         // Taller than 4:3: the width decides.
-        let l = Layout::of((1280, 1024), 80, false).unwrap();
+        let l = Layout::of((1280, 1024), 80).unwrap();
         assert_eq!((l.width, l.height), (4000, 3200));
     }
 

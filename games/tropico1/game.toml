@@ -74,6 +74,11 @@ hooks = [
     0x004e80d0, # interface: a page is drawn
     0x004e81a0, # interface: the marked parts of a page are drawn
     0x004e7150, # interface: the next part marked for drawing
+    0x004e62d0, # interface: what is marked is drawn
+    0x00493150, # interface: a setup page draws its lines
+    0x00495190, # interface: another draws its box
+    0x00439b50, # interface: the credits are drawn
+    0x00439b30, # interface: what is behind the credits is drawn
 ]
 points = [
     0x00526444, # resolution: the world's painter has set how far beyond the screen it draws objects
@@ -87,6 +92,16 @@ points = [
     0x00490c83, # resolution: the options page has made the resolution's label
     0x00490cab, # resolution: the options page sets the resolution slider
     0x004f1e9c, # texts: the game has found the language of its texts
+    0x00462d1d, # interface: the high scores are drawn
+    0x004631d8, # interface: they are, and links added
+    0x00463251, # interface: the same, if they fit on the page
+    0x0046321a, # interface: a link is added to them
+    0x00463293, # interface: the same
+    0x0043991f, # interface: the credits are marked for drawing as they scroll
+    0x00439c0f, # interface: the logo behind the credits is drawn
+    0x00494aef, # interface: a setup page draws its lines
+    0x00494ee2, # interface: they are drawn
+    0x00531ec2, # resolution: a movie's frame is copied to be scaled
     0x00531fcb, # resolution: the movie scaler takes the part of a movie to draw
 ]
 operands = [

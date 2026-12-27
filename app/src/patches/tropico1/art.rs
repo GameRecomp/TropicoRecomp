@@ -24,6 +24,7 @@ use super::artgen::{self, Asset, Entry, Index};
 /// A set in the user folder: the end of its files' names (the game takes the name of a piece of
 /// art, `*.imm`, and puts two digits for the resolution's slot in place of the last two letters),
 /// its marker and its manifest.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Set {
     digits: &'static str,
     marker: &'static str,
@@ -42,8 +43,15 @@ pub const SCREEN: Set = Set {
     complete: false,
     font_height: 1080.0,
 };
-/// The set for the interface on the island where it has a size of its own (`interface.rs`), under
-/// names the game has none of.
+/// The set for the menus and the interface at their full size on a screen of another shape than the
+/// game's (`interface.rs`), under names the game has none of.
+pub const WHOLE: Set = Set {
+    digits: "18",
+    marker: "ARTSET-WHOLE.txt",
+    manifest: "ARTSET-WHOLE-MANIFEST.txt",
+    ..ISLAND
+};
+/// The set for the interface on the island where it is smaller.
 pub const ISLAND: Set = Set {
     digits: "17",
     marker: "ARTSET-ISLAND.txt",
@@ -54,6 +62,12 @@ pub const ISLAND: Set = Set {
 };
 
 impl Set {
+    /// The two digits as the game has them, a string of its own in a dword.
+    pub fn digits(&self) -> u32 {
+        let d = self.digits.as_bytes();
+        u32::from(d[0]) | u32::from(d[1]) << 8
+    }
+
     /// The name in this set of a piece of the set for slot 4, `*.i16`.
     fn file(&self, name: &str) -> String {
         format!("{}{}", name.strip_suffix("16").unwrap_or(name), self.digits)

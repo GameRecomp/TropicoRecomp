@@ -23,7 +23,7 @@ use rc_hle::api::{self, Global, arg, ret};
 use rc_hle::ddraw::{rc_ddraw_extra_mode, rc_ddraw_mode};
 use rc_hle::user32::input::add_pump_hook;
 use rc_runtime::clock::peek_ms;
-use rc_runtime::cpu::{Cpu, ECX, EDX, ESI, ESP};
+use rc_runtime::cpu::{Cpu, EAX, EBP, ECX, EDX, ESI, ESP};
 use rc_runtime::dispatch::{hook, on_point};
 use rc_runtime::hostfs;
 use rc_runtime::imports::call_guest;
@@ -215,14 +215,32 @@ unsafe extern "C" fn object_margins(_: *mut Cpu) {
 }
 
 /// The movie in the HUD's bottom-right panel (the one widget with the virtual rectangle 2572,1481
-/// 560x560) is copied 1:1 into its panel; its movie is made for the stock sizes. Scale it to the
-/// panel instead.
+/// 560x560) is copied 1:1 into its panel; its movie is made for the stock sizes. So are the
+/// dancers of the credits (1240x1240, at several places), made for 640x480: larger, their widget
+/// was drawn from memory beyond the movie, which crashed the game. Scale them to the widget
+/// instead.
 unsafe extern "C" fn movie_flags(c: *mut Cpu) {
     let w = (*c).r[ESI];
     let rect = [0, 2, 4, 6].map(|i| ld16(w + W_RECT + i));
-    if rect == [2572, 1481, 560, 560] {
+    if rect == [2572, 1481, 560, 560] || is_dancer(w) {
         st32(w + MOVIE_SCALED, 1);
         st32(w + MOVIE_SIZES_WIDGET, 0);
+    }
+}
+
+unsafe fn is_dancer(w: u32) -> bool {
+    [4, 6].map(|i| ld16(w + W_RECT + i)) == [1240, 1240]
+}
+
+/// The scaler has the movie's frame copied into the widget's own image: only what the last frame
+/// changed, unless it has none yet (eax is 0). A frame that was skipped left bits of a dancer
+/// behind; all of the frame is copied instead.
+const MOVIE_COPY: u32 = 0x0053_1ec2;
+
+unsafe extern "C" fn movie_copy(c: *mut Cpu) {
+    let c = &mut *c;
+    if is_dancer(c.r[EBP]) {
+        c.r[EAX] = 0;
     }
 }
 
@@ -719,6 +737,7 @@ pub fn register() {
     vtext::register();
     hook(PAINTER, painter);
     on_point(MOVIE_FLAGS_SET, movie_flags);
+    on_point(MOVIE_COPY, movie_copy);
     on_point(MOVIE_PART, movie_part);
     on_point(OBJECT_MARGINS, object_margins);
     hook(APPLY_VIDEO, apply_video);

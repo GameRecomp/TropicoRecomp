@@ -233,11 +233,11 @@ pub const WORDS: [[&str; 5]; 45] = [
         "Panel w dwóch częściach",
     ],
     [
-        "in Tropico always below 100 %",
-        "en Tropico, siempre por debajo del 100 %",
-        "dans Tropico, toujours en dessous de 100 %",
-        "in Tropico sempre sotto il 100 %",
-        "w Tropico zawsze poniżej 100 %",
+        "Tropico 2 only",
+        "solo Tropico 2",
+        "Tropico 2 uniquement",
+        "solo Tropico 2",
+        "tylko Tropico 2",
     ],
     [
         "Installer, zip …",

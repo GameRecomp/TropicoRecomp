@@ -56,6 +56,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | | `tropico1` newgame | Reaches its end; walkers and clouds differ by about 10,000 pixels. The C program does not repeat its own picture either: whether music plays depends on the sound device |
 | | Both games from their installers, the start screen, its settings, intro skip, the AppImage | Work |
 | | Interface sizes and the panel in two parts, both games, from 1024x768 to 2560x1440 | Seen in screenshots, clicks by script. At 50 % the smallest texts are hard to read |
+| | Full-screen pages of both games (menus, setup, movies, loading screens; Tropico's high scores and credits) at 16:9, Tropico's at 21:9 and 14:13 too | Seen in screenshots: none stretched |
 | | `rc-difftest` | 21,360 of 21,360 states agree, translated natively and to WebAssembly |
 | Windows, x86-64 | `tropico1` menu, `tropico2` newgame, under Wine | The same. Not run on Windows itself |
 | Browser | Firefox: both games added from their installers and played into a new game, the settings over it | Work. Other browsers not tried |

@@ -66,7 +66,8 @@ the game finds a mode's slot by its width.
   "copy 1:1" and "size the widget to the movie". Its constructor copies those
   flags to `+0x7a` and `+0x7e`; at `0x00530a51`, just after, a patch point sets
   them to "scale to the widget" and "keep the widget's size" for that one
-  widget (the virtual rectangle 2572,1481 560x560).
+  widget (the virtual rectangle 2572,1481 560x560), and for the credits'
+  dancers (1240x1240).
 - The scaler (in `0x00531990`) draws the part of a movie widget that is to be
   drawn from the part of the movie under it. It divides the part's left,
   right and bottom by the widget's scale (widget / movie: the x scale in
