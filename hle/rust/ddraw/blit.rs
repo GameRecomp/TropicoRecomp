@@ -188,6 +188,11 @@ impl Surface {
 
     /// The whole surface as `w * h` pixels of 0x00RRGGBB.
     pub fn convert(&self, palette: Option<&[u32; 256]>, out: &mut [u32]) {
+        self.in_bands(out, &|first, band| self.convert_rows(palette, first, band));
+    }
+
+    /// Have `rows` fill `out` on all cores, given the first row and the pixels of some.
+    fn in_bands(&self, out: &mut [u32], rows: &(dyn Fn(usize, &mut [u32]) + Sync)) {
         /// Rows a core takes at a time: small modes are not worth waking the others for.
         const BAND: usize = 270;
         let bands: Vec<_> = out
@@ -196,7 +201,7 @@ impl Surface {
             .collect();
         parallel::run(bands.len(), &|i| {
             let mut band = bands[i].lock().unwrap_or_else(PoisonError::into_inner);
-            self.convert_rows(palette, i * BAND, &mut band);
+            rows(i * BAND, &mut band);
         });
     }
 
@@ -243,16 +248,18 @@ impl Surface {
     /// A 16-bit surface as 0xAARRGGBB pixels to lie over the world on the hardware, clear where
     /// it shows that.
     pub fn convert_over(&self, out: &mut [u32]) {
-        self.convert(None, out);
         let width = self.w as usize;
-        for (y, row) in out.chunks_exact_mut(width).enumerate() {
-            let start = self.pixels + y as u32 * self.pitch;
-            let source = bytes(start, 2 * width).as_chunks::<2>().0;
-            for (o, p) in row.iter_mut().zip(source) {
-                let shows = u16::from_le_bytes(*p) == WORLD_KEY;
-                *o = if shows { 0 } else { *o | 0xff00_0000 };
+        self.in_bands(out, &|first, band| {
+            self.convert_rows(None, first, band);
+            for (y, row) in (first..).zip(band.chunks_exact_mut(width)) {
+                let start = self.pixels + y as u32 * self.pitch;
+                let source = bytes(start, 2 * width).as_chunks::<2>().0;
+                for (o, p) in row.iter_mut().zip(source) {
+                    let shows = u16::from_le_bytes(*p) == WORLD_KEY;
+                    *o = if shows { 0 } else { *o | 0xff00_0000 };
+                }
             }
-        }
+        });
     }
 
     /// A picture of 0x00RRGGBB pixels into the surface, from its top left.
@@ -424,17 +431,21 @@ impl Surface {
     }
 }
 
-/// A sum of rows of pixels, to know them again by: four lanes, eight bytes at a time.
+/// A sum of rows of pixels, to know them again by: eight lanes, eight bytes at a time.
 pub fn sum_of<'a>(rows: impl Iterator<Item = &'a [u8]>) -> u64 {
     const PRIME: u64 = 0x100_0000_01b3;
-    let mut h: [u64; 4] = [
+    let mut h: [u64; 8] = [
         0x9e37_79b9_7f4a_7c15,
         0xc2b2_ae3d_27d4_eb4f,
         0x1656_67b1_9e37_79f9,
         0x27d4_eb2f_1656_67c5,
+        0x85eb_ca77_c2b2_ae63,
+        0xff51_afd7_ed55_8ccd,
+        0xc4ce_b9fe_1a85_ec53,
+        0x94d0_49bb_1331_11eb,
     ];
     for (y, row) in rows.enumerate() {
-        let (blocks, rest) = row.as_chunks::<32>();
+        let (blocks, rest) = row.as_chunks::<64>();
         for block in blocks {
             for (h, v) in h.iter_mut().zip(block.as_chunks::<8>().0) {
                 *h = (*h ^ u64::from_le_bytes(*v)).wrapping_mul(PRIME);
@@ -445,7 +456,9 @@ pub fn sum_of<'a>(rows: impl Iterator<Item = &'a [u8]>) -> u64 {
         }
         h[1] ^= y as u64;
     }
-    h[0] ^ (h[1] << 1) ^ (h[2] << 2) ^ (h[3] << 3) ^ (h[3] >> 7)
+    h.iter().fold(0, |sum: u64, h| {
+        (sum.rotate_left(7) ^ h).wrapping_mul(PRIME)
+    })
 }
 
 /// Copy rectangle `sr` of `s` onto rectangle `dr` of `d`, scaling by nearest neighbour if the
@@ -485,6 +498,15 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
             if s.bpp == 16 {
                 // A keyed 16-bit row at its own size: the pixels not the key.
                 let k = (key.unwrap_or(0) as u16).to_le_bytes();
+                if from.abs_diff(to) as usize >= 2 * n {
+                    // Two rows apart, in a form the compiler turns into vector instructions.
+                    let from = bytes(from, 2 * n).as_chunks::<2>().0;
+                    let to = bytes(to, 2 * n);
+                    for (t, p) in to.as_chunks_mut::<2>().0.iter_mut().zip(from) {
+                        *t = if *p == k { *t } else { *p };
+                    }
+                    continue;
+                }
                 for i in 0..n as u32 {
                     let p = ld16(from + 2 * i);
                     if p.to_le_bytes() != k {
