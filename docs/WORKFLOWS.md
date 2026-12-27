@@ -113,6 +113,7 @@ implementation.
 |--------|-------|
 | Linux, Windows, macOS | `cargo build --profile dist -p tropico --features vendored` on that system (`programs.yml`) |
 | Android | `tools/build-android out.apk` (SDK, NDK, JDK, cargo-ndk) |
+| iOS | `tools/build-ios out.ipa` on a Mac (Xcode, librsvg): the app without a game, for the web page |
 | Browser | `tools/build-web SITE` (emsdk, wasm-bindgen 0.2.130); serve SITE with any static server |
 
 `cargo check -p tropico --target T --features rc-platform/no-link` type-checks another system's code without its
@@ -123,6 +124,9 @@ program with the game in it: the page takes the system's program from the site (
 code for it, and puts the game from the browser's storage beside it (`rc_convert::package`). The code is named by the
 program's version and revision, so both must be built from the same clean checkout. The hosted site serves only our
 tools; a translated game is never uploaded.
+In the iPhone app the code goes into the program itself, into a section it keeps free for that (`rc_convert::macho`,
+`ROOM` in `app/src/code.rs`); whoever installs the IPA signs it. Without a game it is of no use, so neither the page's
+list of programs nor a release has it.
 
 ## Releases
 

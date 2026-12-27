@@ -6,8 +6,8 @@ What we are building and what is open. Read [TARGETS.md](TARGETS.md) for the fac
 
 ## Goal
 
-**Tropico** and **Tropico 2: Pirate Cove** (GOG releases) as one native program for Linux, Windows, macOS and
-Android, and in the browser, from the player's own copy.
+**Tropico** and **Tropico 2: Pirate Cove** (GOG releases) as one native program for Linux, Windows, macOS,
+Android and iOS, and in the browser, from the player's own copy.
 
 ## Fixed requirements
 
@@ -48,7 +48,8 @@ Android, and in the browser, from the player's own copy.
 | Program | One for both games; it translates a game on the player's machine. Before: a converter page that made a program per game |
 | Bink video | Lift the game's own `binkw32.dll`; no FFmpeg |
 | Audio | SDL3_mixer under the Miles reimplementation |
-| Fonts | The host's: Arial, Times New Roman and Courier New where they exist, else the Liberation fonts, DejaVu or Android's own; the browser player brings the Liberation fonts |
+| Fonts | The host's: Arial, Times New Roman and Courier New where they exist, else the Liberation fonts, DejaVu or Android's own; the browser player and the iPhone app bring the Liberation fonts |
+| iOS | No program may make memory executable there: the web page writes the translated code into a section the program reserves (`__TEXT,__rcode`), and the tool that installs the app signs it. Games come with the app only |
 | Touch | As the C version had it: a finger is the left button, two fingers zoom |
 
 ## Definition of done, for any change

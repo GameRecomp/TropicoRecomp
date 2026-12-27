@@ -130,13 +130,13 @@ folder, saved games in `tropicorecomp/tropico1/` and `tropicorecomp/tropico2/`.
 `rc-web` is the page and its worker: the worker adds a game, stores it in the origin's private file system and
 compiles its code to WebAssembly. The player is `tropico` built for Emscripten; it links the game's module into its
 memory and function table and reads the files in blocks (`runtime/web/library_rc.js`). `tools/build-web` assembles the
-site. The page can also pack a stored game into the program for Windows, Linux or Android. Nothing is uploaded.
+site. The page can also pack a stored game into the program for Windows, Linux, Android or iOS. Nothing is uploaded.
 
 ## Repository layout
 
 ```
 app/                 the program: start screen, library, start of a game, patches
-android/             manifest and activity of the Android app (tools/build-android)
+android/             manifest and activity of the Android app (tools/build-android; iOS: tools/build-ios)
 docs/                this, PLAN, TARGETS, RESEARCH, WORKFLOWS, RUST-PORT, notes/
 games/               one directory per game: game.toml, scenarios/
 hle/                 the Windows replacement

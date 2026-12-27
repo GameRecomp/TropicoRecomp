@@ -63,6 +63,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | Linux, ARM64 | `tropico1` menu, emulated | The same |
 | | `tropico2` newgame, emulated | Not confirmed: the run ended without a picture, and was not looked into |
 | Android | The package builds and is signed | Not run |
+| iOS | Type check; a test writes code into the section and finds it again | Not built or run |
 | macOS; Windows on ARM | Type checks | Not built or run |
 
 The runs found faults that no compiler had: a stack too small on Windows and Android, installers' names with doubled

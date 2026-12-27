@@ -1,5 +1,8 @@
 # Code of others in this program
 
+The web page and the iPhone app bring the Liberation fonts (Copyright (c) 2010 Google Corporation, 2012 Red Hat, Inc.),
+unchanged, under the SIL Open Font License 1.1; in the app it lies beside them (`fonts/LICENSE`).
+
 The upscaling filters xBR (`platform/rust/shaders/xbr.glsl`; for the mouse pointer `platform/rust/scale.rs`) and FSR
 (`platform/rust/shaders/easu.glsl`, `rcas.glsl`) follow code published under the MIT licence. Their
 notices are below, and the notice of the Tropico resolution patch, whose art generator
@@ -21,7 +24,7 @@ Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
 Copyright (c) 2026 the Tropico resolution patch contributors. https://github.com/mulgrath/tropico-resolution-patch, at commit
 `41dac0979dcb696f8011cdf849fff760249ee2dd`.
 
-## The MIT licence (all of the above)
+## The MIT licence (all of the above but the fonts)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the

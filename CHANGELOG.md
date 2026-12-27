@@ -21,7 +21,11 @@ One program for both games, and Rust throughout.
 - **Fixed in Tropico 2**: the view of a chosen building was black on large screens, and the map could not be dragged then.
 - **Fixed in Tropico**: the credits crashed at resolutions beyond the game's own.
 - Touch works as before.
-- **Systems**: Linux (AppImage), Windows and macOS, each for x86-64 and ARM64, Android, and the browser. The programs are
+- **iPhone and iPad** (new): the web page hands you an added game as an app (`.ipa`), with its translated code inside.
+  Install it with AltStore or Sideloadly, which sign it with your Apple ID. iOS runs no code made on the device, so
+  games cannot be added in the app itself. Saved games are in the app's folder in the Files app.
+  **Not yet run on a device.**
+- **Systems**: Linux (AppImage), Windows and macOS, each for x86-64 and ARM64, Android, iOS, and the browser. The programs are
   not signed for Windows and macOS. Tested most on Linux and in Firefox; what has run where is in `docs/RUST-PORT.md`.
 
 Saved games stay where they were (`tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` in your data folder). Settings are

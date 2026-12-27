@@ -44,6 +44,10 @@ The [web page](https://gamerecomp.github.io/TropicoRecomp/) does the same: add y
 translated and kept in your browser; nothing is uploaded. It needs a browser with WebAssembly stack switching (JSPI):
 current Chrome, Edge or Firefox. The page can also hand you a game as a program for Windows, Linux or Android.
 
+**iPhone and iPad:** the web page is the only way, as iOS runs no code made on the device. Add your game there, take
+"iPhone, iPad" on its card, and install the `.ipa` with [AltStore](https://altstore.io/) or
+[Sideloadly](https://sideloadly.io/). This is new and has not been tried on a device yet.
+
 ### Controls
 
 The games keep their own mouse and keyboard controls. The program adds:
@@ -72,7 +76,8 @@ The menu sets the resolution (the window's or the screen's size, larger figures 
 widescreen included), the size of the games' interface, how the picture is scaled (pixel exact, smooth, and
 filters such as xBR, FSR or CRT), a frame limit and the mouse pointer. They are stored in `config.json`
 in the program's folder (Linux `~/.local/share/tropicorecomp/tropico/`, Windows `%APPDATA%\tropicorecomp\tropico\`).
-Saved games are in `tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` beside it.
+Saved games are in `tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` beside it
+(iOS: the app's folder in the Files app).
 
 ## For developers
 
