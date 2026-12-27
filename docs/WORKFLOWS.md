@@ -86,7 +86,8 @@ running the game and stay out of the repository.
 
 By hand: `RC_INPUT=script.txt` (lines `FRAME move X Y`, `FRAME down|up BUTTON`, `FRAME key|keyup VK`, `FRAME area W H`,
 `FRAME menu`), `RC_SCREENSHOT=300:a.bmp,600:b.bmp`, `RC_FRAMES=N`, `RC_CLOCK=virtual`, and `RC_UI_SCRIPT=ui.txt` for the
-program's own menus (`N click X Y`, `N key escape|enter`, `N shot FILE`). `SDL_VIDEO_DRIVER=offscreen` shows nothing.
+program's own menus (`N click X Y`, `N key escape|enter`, `N shot FILE`; those after
+`open K` for the K-th time a menu opens only). `SDL_VIDEO_DRIVER=offscreen` shows nothing.
 
 ## Settings
 

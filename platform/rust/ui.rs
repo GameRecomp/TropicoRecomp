@@ -3,11 +3,13 @@
 //! with SDL's renderer drawing egui's triangles.
 //!
 //! For scripted tests `RC_UI_SCRIPT` names a file of lines `N click X Y`, `N key escape|enter`
-//! and `N shot PATH`, N counting the screen's frames.
+//! and `N shot PATH`, N counting the screen's frames. The lines after `open K` are for the K-th
+//! screen only.
 
 use crate::words;
 use std::collections::HashMap;
 use std::ffi::CStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use egui::{Color32, Pos2, RawInput, Rect, TextureId, Vec2};
@@ -90,13 +92,22 @@ struct Script {
 
 impl Script {
     fn open() -> Script {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
+        let screen = OPENED.fetch_add(1, Ordering::Relaxed) + 1;
         let text = std::env::var_os("RC_UI_SCRIPT")
             .and_then(|p| std::fs::read_to_string(p).ok())
             .unwrap_or_default();
+        let mut only = None;
         let lines = text
             .lines()
             .filter_map(|l| {
                 let (n, rest) = l.trim().split_once(' ')?;
+                if n == "open" {
+                    only = rest.parse().ok();
+                }
+                if only.is_some_and(|k: u32| k != screen) {
+                    return None;
+                }
                 Some((n.parse().ok()?, rest.to_string()))
             })
             .collect();
@@ -250,6 +261,11 @@ impl Screen {
     fn draw(&self, meshes: &[egui::ClippedPrimitive]) {
         let renderer = video().renderer;
         let s = self.scale;
+        // Not the wrapping a game's 3D has left: areas are filled from the corner of a texture,
+        // which would mix with its far edges.
+        let clamp = SDL_TEXTURE_ADDRESS_CLAMP;
+        // SAFETY: our renderer.
+        unsafe { SDL_SetRenderTextureAddressMode(renderer, clamp, clamp) };
         for m in meshes {
             let egui::epaint::Primitive::Mesh(mesh) = &m.primitive else {
                 continue;
