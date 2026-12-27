@@ -57,7 +57,7 @@ impl Default for Display {
             max_fps: 0,
             game_scale: 10,
             interface: 100,
-            split_hud: false,
+            split_hud: true,
             hardware_cursor: true,
             gamepad: true,
             overlay: 0,

@@ -16,8 +16,8 @@ use rc_runtime::dispatch::on_point;
 use rc_runtime::process::PATCH_VARS;
 
 use super::super::{
-    W_HEIGHT, W_NAME, W_PLACE, W_RECT, W_SHOWN, W_WIDTH, call_method, children, guest_fns, hook,
-    int, local, name, original, parent, preserving, rect, with_parents,
+    W_HEIGHT, W_NAME, W_PLACE, W_RECT, W_SHOWN, W_WIDTH, call, call_method, children, guest_fns,
+    hook, int, local, name, original, parent, preserving, rect, with_parents,
 };
 use super::dialogs;
 use super::sizes::{STOCK, slot_of};
@@ -44,6 +44,8 @@ const IMAGE_DRAW: u32 = 0x008d_ffb0;
 /// A picture is drawn by its image (thiscall: the surface, x, y, width and height (an image
 /// window passes its own), and the source's x and y).
 const PICTURE_DRAW: u32 = 0x008e_a170;
+/// Sizes and places the box on the island map that shows what is in view (thiscall on the bar).
+const MAP_BOX: u32 = 0x0064_4900;
 /// A clip of the patch's own, in guest memory.
 const VAR_CLIP: u32 = PATCH_VARS + 0x20;
 /// A window is destroyed (thiscall; every window's destructor ends in this one, also for windows
@@ -205,41 +207,44 @@ fn laid_out(c: &Cpu) -> Option<((u32, u32), (u32, u32))> {
     slot_of(screen).map(|s| (screen, STOCK[s]))
 }
 
-fn resize_to(c: &mut Cpu, win: u32, w: u32, h: u32) {
-    if ld32(win + W_HEIGHT) != h {
+/// Whether it had another height.
+fn resize_to(c: &mut Cpu, win: u32, w: u32, h: u32) -> bool {
+    let other = ld32(win + W_HEIGHT) != h;
+    if other {
         preserving(c, |c| {
             st32(win + W_WIDTH, w);
             st32(win + W_HEIGHT, h);
             call_method(c, win, RESIZE, &[w, h]);
         });
     }
+    other
 }
 
 /// A window and the windows in it that are as wide (the world's window and its view), at w x h.
-fn resize_tree(c: &mut Cpu, win: u32, w: u32, h: u32, depth: u32) {
-    resize_to(c, win, w, h);
+fn resize_tree(c: &mut Cpu, win: u32, w: u32, h: u32, depth: u32) -> bool {
+    let mut any = resize_to(c, win, w, h);
     if depth < 4 {
         for k in children(win) {
             if ld32(k + W_WIDTH) == w {
-                resize_tree(c, k, w, h, depth + 1);
+                any |= resize_tree(c, k, w, h, depth + 1);
             }
         }
     }
+    any
 }
 
 /// The world's part is the whole height, and the world's view in it as high; after the screen
 /// changes size while playing, the view keeps its height (the part's resize does not reach it),
-/// which leaves the rows below it black. They are resized.
-fn keep_world_high(c: &mut Cpu) {
-    let &Hud { part, down } = &*HUD.get();
-    if part == 0 || down == 0 {
-        return;
+/// which leaves the rows below it black (also on a screen that is only wider). They are resized;
+/// true if one was.
+fn keep_world_high(c: &mut Cpu) -> bool {
+    let part = HUD.get().part;
+    let root = if part != 0 { parent(part) } else { 0 };
+    if root == 0 || root + ROOT_HUD != part {
+        return false;
     }
-    let root = parent(part);
-    if root != 0 && root + ROOT_HUD == part {
-        let (w, h) = (ld32(root + W_WIDTH), ld32(root + W_HEIGHT));
-        resize_tree(c, root + ROOT_WORLD, w, h, 0);
-    }
+    let (w, h) = (ld32(root + W_WIDTH), ld32(root + W_HEIGHT));
+    slot_of((w, h)).is_some() && resize_tree(c, root + ROOT_WORLD, w, h, 0)
 }
 
 /// The bar laid out for the size's own width, on a wider screen: its right part (from the
@@ -248,26 +253,26 @@ fn keep_world_high(c: &mut Cpu) {
 /// rail's flat left piece, the balustrade behind the panels and the planks at the bottom are
 /// drawn as often as the width needs; the panels between the balusters stay at the left, as the
 /// game puts them; the status line (in the planks) is as wide as the planks, so that it stays
-/// centred.
-fn arrange(window: u32) {
+/// centred. True if it was laid out now.
+fn arrange(window: u32) -> bool {
     let part = parent(window);
     let root = if part != 0 { parent(part) } else { 0 };
     if root == 0 {
-        return;
+        return false;
     }
     let screen = (ld32(root + W_WIDTH), ld32(root + W_HEIGHT));
     let Some(own) = slot_of(screen).map(|s| STOCK[s].0) else {
-        return;
+        return false;
     };
     if screen.0 < own || ld32(window + W_WIDTH) != own {
-        return;
+        return false;
     }
     let by = screen.0 - own;
     // The rail's right end: from there on, the right part.
     let rail_end = children(window).filter(|k| ld32(k + W_NAME) == name(b"bar0"));
     let right = match rail_end.last().map(|k| int(k + W_PLACE)) {
         Some(x) if x >= 0 => x,
-        _ => return,
+        _ => return false,
     };
     let bar = BAR.get();
     *bar = Bar::NONE;
@@ -304,6 +309,7 @@ fn arrange(window: u32) {
     place(window);
     bar.window = window;
     bar.moved = by as i32;
+    true
 }
 
 /// The game places what it opens later in a piece (the scales' detailed display) at the piece's
@@ -457,8 +463,14 @@ guest_fns! {
 
     fn bar_draw(c) {
         let window = c.r[ECX];
-        keep_world_high(c);
-        arrange(window);
+        let resized = keep_world_high(c);
+        if arrange(window) || resized {
+            // The game sized the island map's box for the old screen, or the lower view.
+            preserving(c, |c| {
+                c.r[ECX] = window;
+                call(c, MAP_BOX, &[]);
+            });
+        }
         let bar = BAR.get();
         if window == bar.window {
             for &(w, width) in &bar.widths {
