@@ -36,7 +36,23 @@ fn icons() {
     }
 }
 
+/// The game's main thread runs on the program's, and lifted functions keep many locals: Windows
+/// would give it 1 MiB (Tropico 2 needs more), Linux and macOS give 8. (Android: SDL's thread,
+/// tools/build-android.)
+fn stack() {
+    const BYTES: u32 = 64 << 20;
+    let var = |name| std::env::var(name).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") == "windows" {
+        if var("CARGO_CFG_TARGET_ENV") == "msvc" {
+            println!("cargo:rustc-link-arg-bins=/STACK:{BYTES}");
+        } else {
+            println!("cargo:rustc-link-arg-bins=-Wl,--stack,{BYTES}");
+        }
+    }
+}
+
 fn main() {
+    stack();
     icons();
     let hash = Command::new("git")
         .args(["describe", "--always", "--dirty"])

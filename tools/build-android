@@ -45,8 +45,15 @@ done
 # SDL's Java sources are those of the SDL the program is built with.
 java=$(cargo metadata --format-version 1 --features tropico/vendored-shared \
     | python3 -c 'import json, os, sys; print(next(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] == "sdl3-src"))')
+# SDL's thread runs the game's main thread, whose lifted functions keep many locals: more stack
+# than Java's usual 1 MiB.
+cp -r "$java/SDL/android-project/app/src/main/java" "$work/sdl-java"
+activity=$work/sdl-java/org/libsdl/app/SDLActivity.java
+chmod u+w "$activity"
+sed -i 's/new Thread(new SDLMain(), "SDLThread")/new Thread(null, new SDLMain(), "SDLThread", 64L << 20)/' "$activity"
+grep -q '64L << 20' "$activity" || { echo "build-android: SDL's thread is made otherwise now" >&2; exit 1; }
 javac --release 11 -nowarn -encoding UTF-8 -classpath "$platform/android.jar" -d "$work/classes" \
-    $(find "$java/SDL/android-project/app/src/main/java" android/java -name '*.java')
+    $(find "$work/sdl-java" android/java -name '*.java')
 "$tools/d8" --release --min-api "$api" --lib "$platform/android.jar" --output "$work/dex" \
     $(find "$work/classes" -name '*.class')
 
