@@ -32,8 +32,8 @@ use rc_runtime::process::PATCH_VARS;
 
 use super::lang::{self, Text};
 use super::{
-    ADD_WIDGET, APPLY_VIDEO, Next, SETTINGS, W_NUMBER, W_RECT, W_RECT_COPY, art, keeping_cpu, ldf,
-    next_or_original, original, vtext,
+    ADD_WIDGET, APPLY_VIDEO, Next, SETTINGS, W_NUMBER, W_RECT, W_RECT_COPY, art, interface,
+    keeping_cpu, ldf, next_or_original, original, vtext,
 };
 
 type Size = (u32, u32);
@@ -43,9 +43,9 @@ type Size = (u32, u32);
 /// operands make it read from here.
 const SLOTS: u32 = 0x005a_0fa0;
 const SLOT4: u32 = SLOTS + 4 * 8;
-const STOCK: Size = (1600, 1200);
+pub const STOCK: Size = (1600, 1200);
 
-fn slot_size(slot: u32) -> Size {
+pub fn slot_size(slot: u32) -> Size {
     (ld32(SLOTS + 8 * slot), ld32(SLOTS + 8 * slot + 4))
 }
 
@@ -133,7 +133,7 @@ fn usable(w: i32, h: i32) -> bool {
     true
 }
 
-fn display_mode() -> Size {
+pub fn display_mode() -> Size {
     let (mut w, mut h) = (0, 0);
     rc_ddraw_mode(&mut w, &mut h);
     (w, h)
@@ -151,10 +151,10 @@ fn at_mode() -> Option<Size> {
 /// something there is drawn again. So for a second after the world has been given the screen's
 /// size, the whole screen is marked every 50 ms, from the message loop.
 const INVALIDATE: u32 = 0x004e_6e40;
-const SCREEN_W: u32 = 0x0060_c18c;
-const SCREEN_H: u32 = 0x0060_c18e;
+pub const SCREEN_W: u32 = 0x0060_c18c;
+pub const SCREEN_H: u32 = 0x0060_c18e;
 
-fn want_redraw() {
+pub fn want_redraw() {
     STATE.get().redraw_until = peek_ms() + 1000;
 }
 
@@ -190,8 +190,9 @@ unsafe extern "C" fn painter(c: *mut Cpu) {
             }
             st32(img + IMG_W, w);
             st32(img + IMG_H, h);
-            st16(img - IMG_VIRT_W, 3200);
-            st16(img - IMG_VIRT_H, 2400);
+            let (vw, vh) = interface::virtual_screen().unwrap_or((3200, 2400));
+            st16(img - IMG_VIRT_W, vw as u16);
+            st16(img - IMG_VIRT_H, vh as u16);
         }
     }
     original(c, PAINTER);
@@ -287,13 +288,15 @@ fn from_area() -> Size {
     ((w & !3) as u32, h.clamp(480, 3072) as u32)
 }
 
-/// Has the art for slot 4's size in the user folder, or none for the game's own.
-fn make_art((w, h): Size) {
-    if let (Some(game), Some(user)) = (api::game_dir(), api::user_dir()) {
-        let (game, user) = (hostfs::path(game), hostfs::path(user));
-        let log = |m: &str| eprintln!("{m}");
-        art::make(&game, &user, Path::new("Tropico.EXE"), w, h, log);
-    }
+/// Has a set of art for this size in the user folder, or none for 0 x 0. Whether its files
+/// changed.
+pub fn make_art(set: &art::Set, size: Size) -> bool {
+    let (Some(game), Some(user)) = (api::game_dir(), api::user_dir()) else {
+        return false;
+    };
+    let (game, user) = (hostfs::path(game), hostfs::path(user));
+    let log = |m: &str| eprintln!("{m}");
+    art::make(set, &game, &user, Path::new("Tropico.EXE"), size, log)
 }
 
 /// Makes a size slot 4's: the table, the world's extent, what DirectDraw offers, the art and the
@@ -304,15 +307,26 @@ fn set_mode(size: Option<Size>) {
     s.mode = size;
     let (w, h) = size.unwrap_or((0, 0));
     rc_ddraw_extra_mode(w, h);
-    make_art((w, h));
+    // (The menus are drawn at slot 4 too where it follows the window, and the game's own set for
+    // it has no menus: one is made for a window of 1600x1200 as well.)
+    let art = if s.follow { size.or(Some(STOCK)) } else { size };
+    make_art(&art::SCREEN, art.unwrap_or((0, 0)));
     if s.colours_ok {
         st16(TEXT_COLOURS + 4, if size.is_some() { WHITE } else { GREY });
     }
     let (w, h) = size.unwrap_or(STOCK);
     st32(SLOT4, w);
     st32(SLOT4 + 4, h);
-    st32(VAR_WORLD_W, 2 * w);
-    st32(VAR_WORLD_H, 2 * h);
+    set_world(None);
+}
+
+/// The extent of the world: twice slot 4, or this where the virtual screen is another
+/// (`interface`).
+pub fn set_world(extent: Option<Size>) {
+    let (w, h) = slot_size(4);
+    let (w, h) = extent.unwrap_or((2 * w, 2 * h));
+    st32(VAR_WORLD_W, w);
+    st32(VAR_WORLD_H, h);
 }
 
 /// The game lists the loose files of data\ once, at start, and reads every other file from its
@@ -333,7 +347,7 @@ const GAME_TAG: u32 = 0x005a_ffa4;
 
 /// While playing, after the art has changed: the list made again, as at start. (Called from the
 /// message loop, when no file of the game is being read.)
-unsafe fn relist_loose(c: *mut Cpu) {
+pub unsafe fn relist_loose(c: *mut Cpu) {
     keeping_cpu(c, |c| {
         let mut node = ld32(LOOSE_FILES);
         while node != 0 {
@@ -427,7 +441,7 @@ fn stop_size(stop: u32) -> (Size, bool) {
 }
 
 /// The slot in effect.
-fn slot_now() -> Option<u32> {
+pub fn slot_now() -> Option<u32> {
     let settings = ld32(SETTINGS);
     (settings != 0).then(|| ld32(settings + VS_SLOT))
 }

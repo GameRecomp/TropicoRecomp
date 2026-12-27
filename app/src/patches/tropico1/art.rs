@@ -21,8 +21,44 @@ use rc_runtime::hostfs;
 
 use super::artgen::{self, Asset, Entry, Index};
 
-const MARKER: &str = "ARTSET-MODE.txt";
-const MANIFEST: &str = "ARTSET-MANIFEST.txt";
+/// A set in the user folder: the end of its files' names (the game takes the name of a piece of
+/// art, `*.imm`, and puts two digits for the resolution's slot in place of the last two letters),
+/// its marker and its manifest.
+pub struct Set {
+    digits: &'static str,
+    marker: &'static str,
+    manifest: &'static str,
+    /// The game has no pieces of its own under the set's names.
+    complete: bool,
+    /// The height at which fonts are as large as the game's for 1600x1200.
+    font_height: f64,
+}
+
+/// The set for the screen's size, in place of the game's own for its largest slot.
+pub const SCREEN: Set = Set {
+    digits: "16",
+    marker: "ARTSET-MODE.txt",
+    manifest: "ARTSET-MANIFEST.txt",
+    complete: false,
+    font_height: 1080.0,
+};
+/// The set for the interface on the island where it has a size of its own (`interface.rs`), under
+/// names the game has none of.
+pub const ISLAND: Set = Set {
+    digits: "17",
+    marker: "ARTSET-ISLAND.txt",
+    manifest: "ARTSET-ISLAND-MANIFEST.txt",
+    complete: true,
+    // (Its units are square, as at 1600x1200: the texts fit as they do there.)
+    font_height: 1200.0,
+};
+
+impl Set {
+    /// The name in this set of a piece of the set for slot 4, `*.i16`.
+    fn file(&self, name: &str) -> String {
+        format!("{}{}", name.strip_suffix("16").unwrap_or(name), self.digits)
+    }
+}
 
 /// Above this many bytes the art read so far is dropped.
 const CACHE_MAX: usize = 64 << 20;
@@ -101,16 +137,16 @@ fn find(root: &Path, rel: &Path) -> PathBuf {
 }
 
 /// Whether the set in `out` has this marker, whatever line ends follow it.
-fn is_current(out: &Path, marker: &[u8]) -> bool {
-    fs::read(out.join(MARKER)).is_ok_and(|have| {
+fn is_current(set: &Set, out: &Path, marker: &[u8]) -> bool {
+    fs::read(out.join(set.marker)).is_ok_and(|have| {
         have.strip_prefix(marker)
             .is_some_and(|rest| rest.iter().all(|c| matches!(c, b'\n' | b'\r')))
     })
 }
 
 /// Removes the files of a set made earlier, and its marker.
-fn remove_set(out: &Path, log: &impl Fn(&str)) {
-    let Ok(manifest) = fs::read(out.join(MANIFEST)) else {
+fn remove_set(set: &Set, out: &Path, log: &impl Fn(&str)) {
+    let Ok(manifest) = fs::read(out.join(set.manifest)) else {
         return;
     };
     // (What cannot be removed is not there or is written over.)
@@ -119,20 +155,21 @@ fn remove_set(out: &Path, log: &impl Fn(&str)) {
             let _ = fs::remove_file(out.join(name));
         }
     }
-    let _ = fs::remove_file(out.join(MANIFEST));
-    let _ = fs::remove_file(out.join(MARKER));
+    let _ = fs::remove_file(out.join(set.manifest));
+    let _ = fs::remove_file(out.join(set.marker));
     log("art: the set for a chosen resolution is removed");
 }
 
 /// Makes a set. Returns how many files it has, `None` if it is not complete.
 fn make_set(
+    set: &Set,
     data: &Path,
     exe: &Path,
     out: &Path,
     (w, h): (u32, u32),
     log: &impl Fn(&str),
 ) -> Option<usize> {
-    let font_scale = f64::from(h) / 1080.0;
+    let font_scale = f64::from(h) / set.font_height;
     let Some(index) = Index::load(data) else {
         log(&format!("art: no archives in {}", data.display()));
         return None;
@@ -152,7 +189,7 @@ fn make_set(
         size: 0,
     };
 
-    let mut manifest = File::create(out.join(MANIFEST)).ok();
+    let mut manifest = File::create(out.join(set.manifest)).ok();
     let (mut made, mut failed) = (0, 0);
     for (i, asset) in assets.iter().enumerate() {
         let Some(bytes) = cache.get(i) else {
@@ -163,14 +200,23 @@ fn make_set(
             .and_then(|j| cache.get(j));
         let art =
             artgen::rescale_container(&bytes, asset.screen, (w, h), font_scale, master.as_deref());
+        // (Whose other pieces are not made for the screen: the game's own set is under the same
+        // names. This set has to be complete.)
+        let art = match set.complete {
+            true => art
+                .or_else(|| artgen::rescale_animation(&bytes, asset.screen, (w, h)))
+                .or_else(|| Some(bytes.to_vec())),
+            false => art,
+        };
         let Some(art) = art else { continue }; // not a container of sprites
-        if fs::write(out.join(&asset.name), art).is_err() {
+        let name = set.file(&asset.name);
+        if fs::write(out.join(&name), art).is_err() {
             failed += 1;
             continue;
         }
         made += 1;
         if let Some(manifest) = &mut manifest {
-            let _ = writeln!(manifest, "{}", asset.name);
+            let _ = writeln!(manifest, "{name}");
         }
     }
 
@@ -183,35 +229,43 @@ fn make_set(
     }
     let mut marker = artgen::marker_text(data, w, h);
     marker.push(b'\n');
-    let _ = fs::write(out.join(MARKER), marker);
+    let _ = fs::write(out.join(set.marker), marker);
     Some(made)
 }
 
-/// Has the art for `w`x`h` in the user folder, or none for 0x0. `exe` is the game's program, in
-/// its folder.
-pub fn make(game_dir: &Path, user_dir: &Path, exe: &Path, w: u32, h: u32, log: impl Fn(&str)) {
+/// Has the art for `w`x`h` in the user folder as this set, or none for 0x0. `exe` is the game's
+/// program, in its folder. Returns whether the folder's files changed.
+pub fn make(
+    set: &Set,
+    game_dir: &Path,
+    user_dir: &Path,
+    exe: &Path,
+    (w, h): (u32, u32),
+    log: impl Fn(&str),
+) -> bool {
     let data = find(game_dir, Path::new("data"));
     let out = find(user_dir, Path::new("data"));
     if w == 0 || h == 0 {
-        remove_set(&out, &log);
-        return;
+        remove_set(set, &out, &log);
+        return true;
     }
     // (If this fails, so does writing the set.)
     let _ = fs::create_dir(&out);
-    if is_current(&out, &artgen::marker_text(&data, w, h)) {
-        return;
+    if is_current(set, &out, &artgen::marker_text(&data, w, h)) {
+        return false;
     }
-    remove_set(&out, &log);
+    remove_set(set, &out, &log);
     log(&format!(
         "art: making the art for {w}x{h} from the game's archives"
     ));
     let start = ticks_ms();
-    if let Some(made) = make_set(&data, &find(game_dir, exe), &out, (w, h), &log) {
+    if let Some(made) = make_set(set, &data, &find(game_dir, exe), &out, (w, h), &log) {
         log(&format!(
             "art: {made} pieces of art in {} ms",
             ticks_ms() - start
         ));
     }
+    true
 }
 
 #[cfg(test)]
@@ -243,7 +297,7 @@ mod tests {
         let messages = RefCell::new(Vec::new());
         let run = |w, h| {
             let log = |m: &str| messages.borrow_mut().push(m.to_owned());
-            make(&game, &user, Path::new("game.exe"), w, h, log);
+            make(&SCREEN, &game, &user, Path::new("game.exe"), (w, h), log);
             messages.take()
         };
         let read = |name: &str| fs::read(user.join("data").join(name));
@@ -251,8 +305,8 @@ mod tests {
         assert_eq!(run(3200, 1200).len(), 2);
         let size = fs::metadata(game.join("Data/px.PK2")).unwrap().len();
         let marker = format!("3200x1200\npx.PK2 {size}\nfonts uniform-master\n");
-        assert_eq!(read(MARKER).unwrap(), marker.as_bytes());
-        assert_eq!(read(MANIFEST).unwrap(), b"test.i16\n");
+        assert_eq!(read(SCREEN.marker).unwrap(), marker.as_bytes());
+        assert_eq!(read(SCREEN.manifest).unwrap(), b"test.i16\n");
         let wide = artgen::tests::container(&[(0, 0, 4, 1, &[6, 4, 7, 7, 9, 9, 0xc0])]);
         assert_eq!(read("test.i16").unwrap(), wide);
 

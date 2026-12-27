@@ -104,7 +104,10 @@ pub fn settings_rows(ui: &mut egui::Ui) {
             ui.label(tr("Panel in two parts", "Geteilte Leiste"));
             ui.horizontal(|ui| {
                 ui.checkbox(&mut d.split_hud, "");
-                ui.weak("Tropico 2");
+                ui.weak(tr(
+                    "in Tropico always below 100 %",
+                    "in Tropico unter 100 % immer",
+                ));
             });
             ui.end_row();
 

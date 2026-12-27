@@ -4,6 +4,7 @@
 mod art;
 mod artgen;
 mod fullscreen;
+mod interface;
 mod lang;
 mod options;
 mod preview;
@@ -28,11 +29,13 @@ pub fn register() {
     preview::register();
     scroll::register();
     fullscreen::register();
+    interface::register();
 }
 
 /// Once the game's data is in guest memory.
 pub fn loaded() {
     resolution::loaded();
+    interface::loaded();
 }
 
 /// The wrapper registered for a function before ours, if any.

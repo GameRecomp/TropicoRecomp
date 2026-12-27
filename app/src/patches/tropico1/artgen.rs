@@ -779,6 +779,77 @@ pub fn rescale_container(
     Some(out)
 }
 
+/// As [`rescale_container`], for one whose first entry is an animation (the gauge of glass): its
+/// frames come first, then the other entries' sprites, and behind the regions more of its frames.
+/// The first entry's lengths in the table are those of all its frames and of the first ones.
+pub fn rescale_animation(d: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    if d.len() < REGION_ENDS.end || u16_at(d, 0)? != CONTAINER_MAGIC {
+        return None;
+    }
+    let count = usize::from(u16_at(d, 2)?);
+    let table = u32_at(d, TABLE_AT)? as usize;
+    let regions_end = u32_at(d, REGION_ENDS.start)? as usize;
+    let mut at = table.checked_add(TABLE_RECORD * count)?;
+    let scale = |n: u16, to: u32, from: u32| f64::from(n as i16) * f64::from(to) / f64::from(from);
+    let (scale_x, scale_y) = (
+        f64::from(to.0) / f64::from(from.0),
+        f64::from(to.1) / f64::from(from.1),
+    );
+    // A length for each sprite, and the sprites before the regions' end.
+    let (mut lens, mut blocks) = (Vec::new(), Vec::new());
+    let mut first = None;
+    while at < d.len() {
+        if at == regions_end {
+            first = Some((lens.len(), blocks.len()));
+        }
+        let s = Sprite {
+            x: scale(u16_at(d, at + 4)?, to.0, from.0).round_ties_even() as i32,
+            y: scale(u16_at(d, at + 6)?, to.1, from.1).round_ties_even() as i32,
+            w: usize::from(u16_at(d, at + 8)?),
+            h: usize::from(u16_at(d, at + 10)?),
+            format: *d.get(at + 12)?,
+            at: at + SPRITE_HEADER,
+            size: u32_at(d, at)? as usize,
+        };
+        let block = d.get(s.at..s.at.checked_add(s.size)?)?;
+        let (w, h, rows) = if s.has_rows() {
+            let (w, h) = (scaled(s.w, scale_x), scaled(s.h, scale_y));
+            let c = Container {
+                d,
+                table,
+                sprites: Vec::new(),
+            };
+            (w, h, rescale_picture(&c, &s, w, h)?)
+        } else {
+            (s.w, s.h, block.to_vec())
+        };
+        lens.push(rows.len() as u32);
+        blocks.extend((rows.len() as u32).to_le_bytes());
+        for n in [s.x as u16, s.y as u16, w as u16, h as u16] {
+            blocks.extend(n.to_le_bytes());
+        }
+        blocks.push(s.format);
+        blocks.extend(rows);
+        at = s.at + s.size;
+    }
+    let (first, first_bytes) = first?;
+    let frames = (first + 1).checked_sub(count).filter(|&n| n > 0)?;
+    let own: u32 = lens[..frames].iter().sum();
+    let all = own + lens[first..].iter().sum::<u32>();
+
+    let mut out = d[..table].to_vec();
+    let records = d[table..].as_chunks::<TABLE_RECORD>().0;
+    let others = lens[frames..first].iter().map(|&n| [n, n]);
+    for (record, sizes) in records.iter().zip([[all, own]].into_iter().chain(others)) {
+        out.extend_from_slice(&record[..7]);
+        out.extend(sizes.iter().flat_map(|n| n.to_le_bytes()));
+    }
+    let end = ((out.len() + first_bytes) as u32).to_le_bytes();
+    out.extend(blocks);
+    out.get_mut(REGION_ENDS)?.as_chunks_mut().0.fill(end);
+    Some(out)
+}
+
 // The archives
 
 /// A file in an archive.
@@ -1057,6 +1128,31 @@ pub(super) mod tests {
         let decoded = decode_row(&out.out, 0, &mut back);
         assert_eq!(decoded, Some((out.out.len(), Some(END_ROW))));
         assert_eq!(back, cells);
+    }
+
+    #[test]
+    fn an_animation_keeps_its_frames() {
+        // Two entries, the first of two frames, with one more behind the regions.
+        let row: &[u8] = &[4, 2, 5, 6, END_SPRITE];
+        let one: &[u8] = &[1, END_SPRITE];
+        let mut d = container(&[(2, 2, 2, 1, row), (2, 2, 2, 1, row), (0, 0, 1, 1, one)]);
+        d[2] = 2;
+        d.drain(REGION_ENDS.end..REGION_ENDS.end + TABLE_RECORD);
+        let end = d.len() as u32;
+        let frame = d[d.len() - (15 + 18)..d.len() - 15].to_vec();
+        d.extend(frame);
+        d[REGION_ENDS].as_chunks_mut().0.fill(end.to_le_bytes());
+
+        assert!(rescale_container(&d, (2, 2), (1, 1), 1.0, None).is_none());
+        let same = rescale_animation(&d, (2, 2), (2, 2)).unwrap();
+        let at = REGION_ENDS.end;
+        assert_eq!(same[at + TABLE_RECORD * 2..], d[at + TABLE_RECORD * 2..]);
+        assert_eq!(
+            (u32_at(&same, at + 7), u32_at(&same, at + 11)),
+            (Some(15), Some(10))
+        );
+        let half = rescale_animation(&d, (2, 2), (1, 1)).unwrap();
+        assert!(half.len() < same.len());
     }
 
     #[test]

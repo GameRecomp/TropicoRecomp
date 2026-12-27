@@ -65,6 +65,15 @@ hooks = [
     0x0051edc0, # scroll: what an edge's widget does while the mouse is over it
     0x004f1f40, # scroll: the text lookup (the edge scrolling box's texts)
     0x00503760, # textedit: a text field is edited
+    0x00435610, # interface: the game enters a state (the island, the setup screen)
+    0x004e87c0, # interface: a page is loaded from its file
+    0x00514e60, # interface: a video mode is taken, and the interface's scale computed
+    0x004f4aa0, # interface: the island's view is fitted to the screen
+    0x00502660, # interface: the drawer of picture widgets
+    0x0052bab0, # interface: whether a point is on a widget
+    0x004e80d0, # interface: a page is drawn
+    0x004e81a0, # interface: the marked parts of a page are drawn
+    0x004e7150, # interface: the next part marked for drawing
 ]
 points = [
     0x00526444, # resolution: the world's painter has set how far beyond the screen it draws objects
@@ -91,6 +100,22 @@ operands = [
     { at = 0x0046b150, value = 3200, load = 0x0001f000 },
     { at = 0x0046b167, value = 2400, load = 0x0001f004 },
     { at = 0x0046b172, value = 2400, load = 0x0001f004 },
+    # interface: how far the mouse drags a page, and the box of the short
+    # message over the island: patch variables from 0x0001f010.
+    { at = 0x004e868b, value = 3199, load = 0x0001f010 },
+    { at = 0x004e8693, value = 3199, load = 0x0001f010 },
+    { at = 0x004e86a3, value = 2399, load = 0x0001f014 },
+    { at = 0x004e86aa, value = 2399, load = 0x0001f014 },
+    { at = 0x004e6cce, value = 312, load = 0x0001f018 },
+    { at = 0x004e6d0d, value = 312, load = 0x0001f018 },
+    { at = 0x004e6d46, value = 312, load = 0x0001f018 },
+    { at = 0x004e6cc9, value = 669, load = 0x0001f01c },
+    { at = 0x004e6d08, value = 669, load = 0x0001f01c },
+    { at = 0x004e6d41, value = 669, load = 0x0001f01c },
+    { at = 0x004e6cc4, value = 2887, load = 0x0001f020 },
+    { at = 0x004e6d3c, value = 2887, load = 0x0001f020 },
+    { at = 0x004e6cbf, value = 1074, load = 0x0001f024 },
+    { at = 0x004e6d37, value = 1074, load = 0x0001f024 },
 ]
 code = [
     # resolution: the movie scaler may make a movie larger than it is (two

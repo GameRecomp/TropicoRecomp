@@ -28,8 +28,10 @@ pub struct Display {
     /// The size of the game's own interface (panel, menus, texts), in hundredths of the largest
     /// that fits: 50 to 100. A smaller one leaves more of the world to see.
     pub interface: i32,
-    /// Tropico 2's panel in two parts, in the screen's bottom corners, with the island to see
-    /// between them.
+    /// The game's panel in two parts, in the screen's bottom corners, with the island to see
+    /// between them. In Tropico it is so with any interface smaller than the largest; with that
+    /// one, on a screen wider than 4:3, its interface keeps its shape then instead of being drawn
+    /// as wide as the screen.
     pub split_hud: bool,
     /// The mouse pointer is the system's, not one the game draws.
     pub hardware_cursor: bool,

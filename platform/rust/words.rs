@@ -2,7 +2,7 @@
 //! The program's own words in the languages the games come in, besides the English and German
 //! that stand where they are used: [English, Spanish, French, Italian, Polish].
 
-pub const WORDS: [[&str; 5]; 44] = [
+pub const WORDS: [[&str; 5]; 45] = [
     [
         "Pixel exact",
         "Píxel exacto",
@@ -231,6 +231,13 @@ pub const WORDS: [[&str; 5]; 44] = [
         "Panneau en deux parties",
         "Pannello in due parti",
         "Panel w dwóch częściach",
+    ],
+    [
+        "in Tropico always below 100 %",
+        "en Tropico, siempre por debajo del 100 %",
+        "dans Tropico, toujours en dessous de 100 %",
+        "in Tropico sempre sotto il 100 %",
+        "w Tropico zawsze poniżej 100 %",
     ],
     [
         "Installer, zip …",

@@ -39,7 +39,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | d9c167b, 7f42308, 28723c9 | Fixed pictures and movies on a wide screen | Not applicable: Tropico's own patches do this |
 | 5141413, 0f4dd82, ccf439d, 012e3ea, e51da2f | Buttons in Cultures' options windows | Not applicable; the menu opens with F12, a gamepad or the start screen |
 | 9f67919 | Dragging the map | Tropico has its own |
-| 6126128, 1be4075, 6cedd78, b6af49e, b06daee, b2b0648, 9e981c8 | Resolution as a factor of the window, interface scale, window's least size | Taken, with an interface size on top (below) |
+| 6126128, 1be4075, 6cedd78, b6af49e, b06daee, b2b0648, 9e981c8 | Resolution as a factor of the window, interface scale, window's least size | Taken, with an interface size on top ([Tropico](notes/tropico1-interface.md), [Tropico 2](notes/tropico2-resolution.md)) |
 | b44788f | Original faults, limits, intro skip, pointer size, screenshots | Intro skip, pointer size and screenshots taken; faults and limits are Cultures' |
 | 85d686a, 4a3d52d, 0414355, 87e33a0 | Upscaling filters, smoothed pointer, on-screen keyboard, menu languages | Taken |
 | 15437dc | Touch and pen gestures | Not taken, by decision |
@@ -55,6 +55,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | Linux, x86-64 | `tropico1` boot, menu, submenu; `tropico2` newgame | Pass, the pictures the same. The API traces differ in harmless calls |
 | | `tropico1` newgame | Reaches its end; walkers and clouds differ by about 10,000 pixels. The C program does not repeat its own picture either: whether music plays depends on the sound device |
 | | Both games from their installers, the start screen, its settings, intro skip, the AppImage | Work |
+| | Interface sizes and the panel in two parts, both games, from 1024x768 to 2560x1440 | Seen in screenshots, clicks by script. At 50 % the smallest texts are hard to read |
 | | `rc-difftest` | 21,360 of 21,360 states agree, translated natively and to WebAssembly |
 | Windows, x86-64 | `tropico1` menu, `tropico2` newgame, under Wine | The same. Not run on Windows itself |
 | Browser | Firefox: both games added from their installers and played into a new game, the settings over it | Work. Other browsers not tried |
