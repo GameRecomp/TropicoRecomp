@@ -26,7 +26,7 @@
 //!
 //! Control flow: the instructions of a function are cut into blocks at every
 //! address something jumps to; the blocks are the cases of a `br_table`
-//! inside a `loop`, in address order, so that falling through from one
+//! inside a `loop`, in the text's order, so that falling through from one
 //! block into the next costs nothing and a jump sets the case and branches
 //! back to the loop.
 //!
@@ -1471,8 +1471,9 @@ impl<'a> Emitter<'a> {
                 }
             };
             match &ins.term {
-                Term::Jump(t) => add(*t),
-                Term::Branch(_, t) => add(*t),
+                // To what follows in the text it is no jump.
+                Term::Jump(t) if next_emitted == Some(*t) => {}
+                Term::Jump(t) | Term::Branch(_, t) => add(*t),
                 Term::JumpTable { cases, .. } => cases.iter().for_each(|&t| add(t)),
                 _ => {}
             }
@@ -1484,10 +1485,14 @@ impl<'a> Emitter<'a> {
                 add(next);
             }
         }
-        self.cases = starts
+        // Numbered as they follow in the text, which is not by address where a function was put in
+        // place of a call.
+        self.cases = f
+            .insns
             .iter()
+            .filter(|i| starts.contains(&i.addr))
             .enumerate()
-            .map(|(k, &a)| (a, k as u32))
+            .map(|(k, i)| (i.addr, k as u32))
             .collect();
         let n = self.cases.len() as u32;
 
@@ -1528,7 +1533,7 @@ impl<'a> Emitter<'a> {
             let next_emitted = f.insns.get(k + 1).map(|n| n.addr);
             match &ins.term {
                 Term::Next => self.fall(next, next_emitted, ins.addr)?,
-                Term::Jump(t) => self.transfer(*t, ins.addr)?,
+                Term::Jump(t) => self.fall(*t, next_emitted, ins.addr)?,
                 Term::Branch(c, t) => {
                     self.cond(c);
                     self.i().if_(BlockType::Empty);

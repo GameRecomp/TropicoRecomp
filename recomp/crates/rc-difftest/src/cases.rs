@@ -768,7 +768,7 @@ pub fn lift_functions(inst: &Instance) -> (Vec<rc_ir::Function>, std::collection
     };
     let map = rc_discover::discover(&image, &Options::default(), "case", "");
     let entries = map.functions.iter().map(|f| f.entry.0).collect();
-    let funcs = map
+    let mut funcs: Vec<rc_ir::Function> = map
         .functions
         .iter()
         .map(|f| {
@@ -778,6 +778,7 @@ pub fn lift_functions(inst: &Instance) -> (Vec<rc_ir::Function>, std::collection
             f
         })
         .collect();
+    rc_ir::inline::small_functions(&mut funcs);
     (funcs, entries)
 }
 

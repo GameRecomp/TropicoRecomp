@@ -53,7 +53,8 @@ A pointer that blocks other code is dropped in a second pass, unless it starts w
 tables of constructors that nothing else names.
 
 **Lifting** turns each instruction into IR statements and one terminator. Flags are computed only where something
-reads them, compares are fused with their branches, `rep movs`/`rep stos` work on blocks. x87 runs on host doubles,
+reads them, compares are fused with their branches,
+functions of up to 32 instructions are put in place of the calls to them (`rc-ir/src/inline.rs`), `rep movs`/`rep stos` work on blocks. x87 runs on host doubles,
 the frequent operations in place, the others through a call of the runtime; MMX registers live in vector registers. An instruction nobody modelled becomes a trap that names it, not a build
 failure.
 

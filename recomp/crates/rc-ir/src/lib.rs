@@ -12,6 +12,7 @@
 //! `fs` segment.
 
 pub mod flags;
+pub mod inline;
 pub mod simplify;
 
 /// Width of a value in bits.
@@ -574,7 +575,8 @@ impl Insn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Function {
     pub addr: u32,
-    /// Instructions in ascending address order.
+    /// Instructions as they follow in the text: in ascending address order, but for the
+    /// functions put in place of calls ([`inline`]).
     pub insns: Vec<Insn>,
     /// Addresses that start a block: entry, jump targets, fall-through
     /// after branches.

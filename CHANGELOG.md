@@ -17,8 +17,8 @@ One program for both games, and Rust throughout.
 - **Filters** for enlarging the picture: pixel exact, smooth, bicubic, Lanczos, xBR, FSR, scanlines, CRT.
 - **Gamepad**: pointer, clicks, scrolling, wheel and the menu.
 - **Screenshots** as PNG (Print or F11), a choice of the pointer's size.
-- **Faster**: vector instructions for MMX, block copies, fewer flags computed, floating point in place, frames shown
-  without a copy. Tropico's ground and sprites are drawn by our own code, to the same pixels, and on all cores (in a browser
+- **Faster**: vector instructions for MMX, block copies, fewer flags computed, floating point and small
+  functions in place, frames shown without a copy. Tropico's ground and sprites are drawn by our own code, to the same pixels, and on all cores (in a browser
   on one): the larger the window, the more it helps. Tropico 2's world stays on the graphics card while the map scrolls,
   in fewer draw calls. What the last round of this work brought (from commit 44dd500), in milliseconds a frame, in a new
   game at 1920 x 1080 on 8 cores without a graphics card (its work was done by the processor):

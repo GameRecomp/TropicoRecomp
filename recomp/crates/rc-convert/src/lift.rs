@@ -286,6 +286,7 @@ pub fn programs(loaded: &[Loaded]) -> Result<Vec<Program>, Error> {
         functions.extend(dll_functions.iter().cloned());
         functions.sort_by_key(|f| f.addr);
         functions.dedup_by_key(|f| f.addr);
+        rc_ir::inline::small_functions(&mut functions);
         out.push(Program {
             exe: k.binary.name.clone(),
             functions,
