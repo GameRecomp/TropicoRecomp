@@ -2,6 +2,7 @@
 //! Surfaces and what copies pixels between them.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
 
 use crate::api::{bytes, ld16, ld32, ld8, st16, st32, st8, vm};
 
@@ -341,6 +342,32 @@ impl Surface {
         (from..to).min_by_key(|&x| distance(x)).unwrap_or(sr.l)
     }
 
+    /// [`Surface::pattern_period`], remembered for the pictures it was last asked for (the same
+    /// one in every frame): by a sum of their pixels, as they are written to at any time.
+    fn known_period(&self, sr: Rect, key: Option<u32>) -> i32 {
+        type Picture = (u64, i32, i32, u32, [u32; 4], Option<u32>);
+        static KNOWN: Mutex<Vec<(Picture, i32)>> = Mutex::new(Vec::new());
+        const MOST: usize = 8;
+        if sr.l < 0 || sr.t < 0 || sr.r > self.w as i32 || sr.b > self.h as i32 || sr.r <= sr.l {
+            return self.pattern_period(sr, key);
+        }
+        let size = self.bpp / 8;
+        let start = |y: i32| self.pixels + y as u32 * self.pitch + sr.l as u32 * size;
+        let row = |y| bytes(start(y), (sr.width() as u32 * size) as usize) as &[u8];
+        let sum = sum_of((sr.t..sr.b).map(row));
+        let picture = (sum, sr.width(), sr.height(), self.bpp, self.masks, key);
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(k) = known.iter().find(|k| k.0 == picture) {
+            return k.1;
+        }
+        let period = self.pattern_period(sr, key);
+        if known.len() == MOST {
+            known.remove(0);
+        }
+        known.push((picture, period));
+        period
+    }
+
     /// The period of the pattern across `sr`: the shift (from 1/16 to 1/2 of its width) at
     /// which its columns' brightness repeats best.
     fn pattern_period(&self, sr: Rect, key: Option<u32>) -> i32 {
@@ -380,6 +407,30 @@ impl Surface {
             })
             .unwrap_or(0)
     }
+}
+
+/// A sum of rows of pixels, to know them again by: four lanes, eight bytes at a time.
+pub fn sum_of<'a>(rows: impl Iterator<Item = &'a [u8]>) -> u64 {
+    const PRIME: u64 = 0x100_0000_01b3;
+    let mut h: [u64; 4] = [
+        0x9e37_79b9_7f4a_7c15,
+        0xc2b2_ae3d_27d4_eb4f,
+        0x1656_67b1_9e37_79f9,
+        0x27d4_eb2f_1656_67c5,
+    ];
+    for (y, row) in rows.enumerate() {
+        let (blocks, rest) = row.as_chunks::<32>();
+        for block in blocks {
+            for (h, v) in h.iter_mut().zip(block.as_chunks::<8>().0) {
+                *h = (*h ^ u64::from_le_bytes(*v)).wrapping_mul(PRIME);
+            }
+        }
+        for &b in rest {
+            h[0] = (h[0] ^ u64::from(b)).wrapping_mul(PRIME);
+        }
+        h[1] ^= y as u64;
+    }
+    h[0] ^ (h[1] << 1) ^ (h[2] << 2) ^ (h[3] << 3) ^ (h[3] >> 7)
 }
 
 /// Copy rectangle `sr` of `s` onto rectangle `dr` of `d`, scaling by nearest neighbour if the
@@ -447,7 +498,7 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
 pub fn widen(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>, width: i32) {
     let pw = sr.width();
     let half = pw / 2;
-    let period = s.pattern_period(sr, key);
+    let period = s.known_period(sr, key);
     if width <= pw || dr.width() != pw || period <= 0 || period > half {
         blit(d, dr, s, sr, key);
         return;

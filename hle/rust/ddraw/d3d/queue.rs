@@ -194,6 +194,20 @@ impl Device {
     }
 }
 
+impl Draw {
+    /// Whether it can change a pixel: any of its triangles reaches into its clip rectangle, and
+    /// is not transparent.
+    fn shows(&self, triangles: &[[Vertex; 3]]) -> bool {
+        let triangles = &triangles[self.triangles.clone()];
+        let [x0, y0, x1, y1] = self.state.clip().map(|v| v as f32);
+        let within = triangles.iter().any(|t| {
+            let [left, top, right, bottom] = bounds(t);
+            right >= x0 && left < x1 && bottom >= y0 && top < y1
+        });
+        within && !self.state.transparent(triangles)
+    }
+}
+
 impl Queue {
     fn draw_band(&self, rows: Range<i32>) {
         for d in &self.draws {
@@ -227,7 +241,13 @@ pub fn flush() {
     if queue.draws.is_empty() {
         return;
     }
-    if !hardware::draw(queue) {
+    // The game draws beyond the picture's edges too. Were that all, what is on the hardware can
+    // stay there.
+    let Queue {
+        draws, triangles, ..
+    } = queue;
+    draws.retain(|d| d.shows(triangles));
+    if !queue.draws.is_empty() && !hardware::draw(queue) {
         // Drawn here, onto the whole pixels of the targets.
         for d in &queue.draws {
             hardware::resolve(d.target);

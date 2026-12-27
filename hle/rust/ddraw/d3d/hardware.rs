@@ -2,20 +2,20 @@
 //! Drawing with the graphics hardware.
 //!
 //! A queue the hardware can draw as the rasteriser would (one texture, sampled by points, wrapped
-//! or clamped, times the vertex colour or not, blended by alpha or not, into RGB565, with the
-//! same vertices) is drawn there, into the target's picture on the hardware, and stays there: the
-//! target's pixels become [`WORLD_KEY`], which show that picture when the frame is shown, and
-//! what is copied or written onto them later (the game's 2D interface) lies over it. Nothing
-//! comes back, unless something needs the pixels whole ([`resolve`]). The textures are kept
-//! there, made anew when their texels have changed. Differences from the rasteriser are in
-//! rounding only.
+//! or clamped, times the vertex colour or not, perhaps with a second's alpha that is the same all
+//! over, blended by alpha or not, into RGB565, with the same vertices) is drawn there, into the
+//! target's picture on the hardware, and stays there: the target's pixels become [`WORLD_KEY`],
+//! which show that picture when the frame is shown, and what is copied or written onto them later
+//! (the game's 2D interface) lies over it. Nothing comes back, unless something needs the pixels
+//! whole ([`resolve`]). The textures are kept there, made anew when their texels have changed.
+//! Differences from the rasteriser are in rounding only.
 
 use super::format::EXPAND;
 use super::queue::{Draw, Queue};
-use super::raster::{bounds, culled, edge, AlphaFrom, ColourFrom, State, Texture, CLAMP};
+use super::raster::{culled, edge, AlphaFrom, ColourFrom, Texture, CLAMP};
 use super::{surface, with_surface};
 use crate::api::{bytes, Global};
-use crate::ddraw::blit::{Surface, WORLD_KEY};
+use crate::ddraw::blit::{sum_of, Surface, WORLD_KEY};
 use rc_platform::{self as platform, parallel, Vertex as GpuVertex};
 
 /// Below this many pixels (the triangles' boxes) a queue onto a target with no world on the
@@ -60,29 +60,9 @@ fn row_of(t: &Texture, y: i32) -> &[u8] {
 }
 
 /// A sum of a texture's texels: the game also writes into a texture it locked long before (no
-/// new version), so what the hardware has is checked against it once a queue. Four lanes, eight
-/// bytes at a time.
+/// new version), so what the hardware has is checked against it once a queue.
 fn texel_sum(t: &Texture) -> u64 {
-    const PRIME: u64 = 0x100_0000_01b3;
-    let mut h: [u64; 4] = [
-        0x9e37_79b9_7f4a_7c15,
-        0xc2b2_ae3d_27d4_eb4f,
-        0x1656_67b1_9e37_79f9,
-        0x27d4_eb2f_1656_67c5,
-    ];
-    for y in 0..t.pixels.h {
-        let (blocks, rest) = row_of(t, y).as_chunks::<32>();
-        for block in blocks {
-            for (h, v) in h.iter_mut().zip(block.as_chunks::<8>().0) {
-                *h = (*h ^ u64::from_le_bytes(*v)).wrapping_mul(PRIME);
-            }
-        }
-        for &b in rest {
-            h[0] = (h[0] ^ u64::from(b)).wrapping_mul(PRIME);
-        }
-        h[1] ^= y as u64;
-    }
-    h[0] ^ (h[1] << 1) ^ (h[2] << 2) ^ (h[3] << 3) ^ (h[3] >> 7)
+    sum_of((0..t.pixels.h).map(|y| row_of(t, y)))
 }
 
 /// The texture on the hardware (alpha from the texels, or only where colour-keyed): 0 if there
@@ -133,21 +113,35 @@ fn texture_of(hw: &mut Hardware, t: &Texture, opaque: bool) -> u32 {
 /// How the hardware draws a draw.
 struct Plan<'a> {
     texture: &'a Texture,
-    colour: ColourFrom,
-    /// None for others than the common, which only an unblended draw may have.
-    alpha: Option<AlphaFrom>,
+    /// The texture is opaque but where colour-keyed, whatever its alpha.
+    opaque: bool,
+    /// Whether the vertices' colour and alpha count, or white and opaque.
+    colour: bool,
+    alpha: bool,
+    /// What the alpha is multiplied by besides, 0 to 1.
+    fade: f32,
 }
 
 /// Whether, and how, the hardware draws a draw as the rasteriser would.
-fn plan(s: &State) -> Option<Plan<'_>> {
-    let (stage, texture) = s.only_texture()?;
+fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
+    let s = &d.state;
     let plain = s.format.is_565() && s.z.is_none() && s.alpha_test.is_none();
-    if !plain || texture.texels.is_none() || texture.linear {
+    if !plain || s.blend.is_some_and(|b| b != (5, 6)) {
         return None;
     }
-    let colour = stage.colour_from()?;
-    let alpha = stage.alpha_from();
-    if s.blend.is_some_and(|b| alpha.is_none() || b != (5, 6)) {
+    let blended = s.blend.is_some();
+    let (texture, colour, alpha, fade) = if let Some((stage, texture)) = s.only_texture() {
+        // An unblended draw may have other alphas than the common.
+        (texture, stage.colour_from()?, stage.alpha_from(), 1.0)
+    } else {
+        let (_, texture, alpha) = s.masked(&queue.triangles[d.triangles.clone()])?;
+        let both = (ColourFrom::Both, Some(AlphaFrom::Both));
+        (texture, both.0, both.1, alpha as f32 / 255.0)
+    };
+    if texture.texels.is_none() || texture.linear {
+        return None;
+    }
+    if blended && alpha.is_none() {
         return None;
     }
     let (w, h) = (texture.pixels.w, texture.pixels.h);
@@ -156,28 +150,22 @@ fn plan(s: &State) -> Option<Plan<'_>> {
     let fits = |mode| mode == CLAMP || (mode <= 1 && pow2);
     (fits(texture.au) && fits(texture.av)).then_some(Plan {
         texture,
-        colour,
-        alpha,
+        // Also when blended by the colour's alpha alone.
+        opaque: !blended || alpha == Some(AlphaFrom::Vertex),
+        colour: colour == ColourFrom::Both,
+        alpha: blended && matches!(alpha, Some(AlphaFrom::Vertex | AlphaFrom::Both)),
+        fade: if blended { fade } else { 1.0 },
     })
 }
 
-/// Whether any of a draw's triangles reaches into its clip rectangle.
-fn shows(queue: &Queue, d: &Draw) -> bool {
-    let [x0, y0, x1, y1] = d.state.clip().map(|v| v as f32);
-    queue.triangles[d.triangles.clone()].iter().any(|t| {
-        let [left, top, right, bottom] = bounds(t);
-        right >= x0 && left < x1 && bottom >= y0 && top < y1
-    })
-}
-
-/// Whether the queue can be drawn by the hardware (what it cannot draw draws nothing).
+/// Whether the queue can be drawn by the hardware.
 fn can(queue: &Queue, target: usize, t: &Surface) -> bool {
     if (queue.pixels < LEAST_PIXELS && !t.world) || !platform::gpu_ready() {
         return false;
     }
     let (mut top, mut bottom) = (t.h as f32, 0f32);
     for d in &queue.draws {
-        if d.target != target || (plan(&d.state).is_none() && shows(queue, d)) {
+        if d.target != target || plan(queue, d).is_none() {
             return false;
         }
         for [a, b, c] in &queue.triangles[d.triangles.clone()] {
@@ -278,9 +266,11 @@ pub fn draw(queue: &Queue) -> bool {
     if !begun {
         return false;
     }
+    let mut batch = Batch::default();
     for d in &queue.draws {
-        draw_one(hw, queue, d);
+        draw_one(hw, queue, d, &mut batch);
     }
+    batch.draw(&mut hw.corners);
     platform::gpu_done();
     if !keep {
         each_row(&t, &mut hw.argb, |pixels, _| pixels.fill(WORLD_KEY));
@@ -293,20 +283,44 @@ pub fn draw(queue: &Queue) -> bool {
     true
 }
 
-fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw) {
+/// Triangles drawn at once: those of draws one after the other that differ in nothing else.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Batch {
+    texture: u32,
+    wrap: (bool, bool),
+    clip: (i32, i32, i32, i32),
+}
+
+impl Batch {
+    fn draw(&self, corners: &mut Vec<GpuVertex>) {
+        if !corners.is_empty() {
+            platform::gpu_draw(self.texture, self.wrap, self.clip, corners);
+            corners.clear();
+        }
+    }
+}
+
+fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw, batch: &mut Batch) {
     let s = &d.state;
-    let Some(plan) = plan(s) else {
-        return; // shows nothing
+    let Some(plan) = plan(queue, d) else {
+        return;
     };
-    // Opaque but where keyed: unblended, or blended by the colour's alpha alone.
-    let opaque = s.blend.is_none() || plan.alpha == Some(AlphaFrom::Vertex);
-    let colour_alpha =
-        s.blend.is_some() && matches!(plan.alpha, Some(AlphaFrom::Vertex | AlphaFrom::Both));
-    let id = texture_of(hw, plan.texture, opaque);
-    if id == 0 {
+    let [x0, y0, x1, y1] = s.clip();
+    if x1 <= x0 || y1 <= y0 {
         return;
     }
-    hw.corners.clear();
+    let next = Batch {
+        texture: texture_of(hw, plan.texture, plan.opaque),
+        wrap: (plan.texture.au != CLAMP, plan.texture.av != CLAMP),
+        clip: (x0, y0, x1 - x0, y1 - y0),
+    };
+    if next.texture == 0 {
+        return;
+    }
+    if next != *batch {
+        batch.draw(&mut hw.corners);
+        *batch = next;
+    }
     for t in &queue.triangles[d.triangles.clone()] {
         let area = edge(&t[0], &t[1], t[2].x, t[2].y);
         if culled(s.cull, area) {
@@ -315,10 +329,7 @@ fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw) {
         for v in t {
             let from = if s.flat { &t[0] } else { v };
             let [r, g, b, a] = from.diffuse.map(|c| c / 255.0);
-            let [r, g, b] = match plan.colour {
-                ColourFrom::Both => [r, g, b],
-                ColourFrom::Texture => [1.0; 3],
-            };
+            let [r, g, b] = if plan.colour { [r, g, b] } else { [1.0; 3] };
             hw.corners.push(GpuVertex {
                 // Pixel centres are at whole coordinates in Direct3D 7, at halves on the
                 // hardware.
@@ -327,16 +338,11 @@ fn draw_one(hw: &mut Hardware, queue: &Queue, d: &Draw) {
                 r,
                 g,
                 b,
-                a: if colour_alpha { a } else { 1.0 },
+                a: if plan.alpha { a * plan.fade } else { 1.0 },
                 u: v.u[0],
                 v: v.v[0],
             });
         }
-    }
-    let [x0, y0, x1, y1] = s.clip();
-    if !hw.corners.is_empty() && x1 > x0 && y1 > y0 {
-        let wrap = (plan.texture.au != CLAMP, plan.texture.av != CLAMP);
-        platform::gpu_draw(id, wrap, (x0, y0, x1 - x0, y1 - y0), &hw.corners);
     }
 }
 

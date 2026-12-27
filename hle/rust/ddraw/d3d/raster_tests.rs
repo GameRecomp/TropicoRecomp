@@ -314,3 +314,33 @@ fn channels_of_masks() {
     let wide = Channel::of(0x3ff0);
     assert_eq!((wide.shift, wide.bits), (6, 8));
 }
+
+#[test]
+fn a_mask_read_at_one_place() {
+    // The ground's transitions in Tropico 2: a second texture's alpha, at (0, 0) everywhere.
+    let mut p = Picture::new(4, 4, 0x1234);
+    let mut texture = Picture::new(1, 1, 0xff00);
+    let mut mask = Picture::new(1, 1, 0x0fff);
+    let mut s = state(&mut p);
+    s.blend = Some((5, 6));
+    s.factor = [0; 4];
+    let mut first = modulated(&mut texture, ARGB4444);
+    first.colour_op = 7;
+    first.colour_args = [2, 3];
+    let mut second = modulated(&mut mask, ARGB4444);
+    second.colour_args = [1, 0];
+    second.alpha_args = [2, 1];
+    s.stages = [Some(first), Some(second)];
+    let mut both = quad(0.0, 0.0, 4.0, 4.0, [255.0; 4]);
+    assert_eq!(s.masked(&both).map(|m| m.2), Some(0));
+    assert!(s.transparent(&both));
+    draw(&s, &both);
+    assert!(p.data.iter().all(|&v| v == 0x1234));
+    // Seen through a little, it is drawn; so it is where the corners read at several places.
+    mask.data[0] = 0x8fff;
+    assert_eq!(s.masked(&both).map(|m| m.2), Some(136));
+    assert!(!s.transparent(&both));
+    mask.data[0] = 0x0fff;
+    both[1][2].u[1] = 1.0;
+    assert!(s.masked(&both).is_none() && !s.transparent(&both));
+}

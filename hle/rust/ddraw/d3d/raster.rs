@@ -476,6 +476,44 @@ impl State {
         }
     }
 
+    /// The first stage and its texture, and the alpha (0 to 255) the second multiplies by: for a
+    /// texture whose alpha is multiplied by a second one's, where all corners read that at the
+    /// same place. Tropico 2 draws the ground's transitions so, with vertices that have one set
+    /// of coordinates only: its second stage reads at (0, 0).
+    pub fn masked(&self, triangles: &[[Vertex; 3]]) -> Option<(&Stage, &Texture, i32)> {
+        let [Some(g), Some(m)] = &self.stages else {
+            return None;
+        };
+        let args = |of: [u32; 2]| {
+            let [a, b] = of.map(|a| a & 0x3f);
+            (a.min(b), a.max(b))
+        };
+        // The texture plus a factor of nothing; the vertex colour times that; the alphas of
+        // both textures and of the vertex.
+        let common = g.colour_op == 7
+            && args(g.colour_args) == (2, 3)
+            && self.factor[..3] == [0; 3]
+            && g.alpha_from() == Some(AlphaFrom::Both)
+            && m.colour_op == 4
+            && args(m.colour_args) == (0, 1)
+            && m.alpha_op == 4
+            && args(m.alpha_args) == (1, 2);
+        let (texture, mask) = (g.texture.as_ref()?, m.texture.as_ref()?);
+        let first = triangles.first()?;
+        let at = (first[0].u[1], first[0].v[1]);
+        let still = common && triangles.iter().flatten().all(|v| (v.u[1], v.v[1]) == at);
+        still.then(|| (g, texture, mask.sample(at.0, at.1)[3]))
+    }
+
+    /// Whether these triangles leave every pixel as it is, being transparent all over.
+    pub fn transparent(&self, triangles: &[[Vertex; 3]]) -> bool {
+        self.blend == Some((5, 6))
+            && self.z.is_none()
+            && self
+                .masked(triangles)
+                .is_some_and(|(_, _, alpha)| alpha == 0)
+    }
+
     /// The colour of a fragment through the texture stages.
     #[inline(always)]
     fn shade(&self, diffuse: Colour, u: [f32; 2], v: [f32; 2]) -> Colour {
