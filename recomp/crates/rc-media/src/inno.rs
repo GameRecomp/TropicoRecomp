@@ -600,11 +600,12 @@ fn filter_calls(buf: &mut [u8]) {
     }
 }
 
-/// `{app}\rest` → `rest` (case-insensitive), anything else → None.
-fn strip_app(dest: &str) -> Option<&str> {
+/// `{app}\rest` → `rest` (case-insensitive), anything else → None. A `{` that starts no constant
+/// is written twice (Tropico 2's `text.{{}` is the file `text.{}`).
+fn strip_app(dest: &str) -> Option<String> {
     let head = dest.get(..6)?;
     if head.eq_ignore_ascii_case("{app}\\") && dest.len() > 6 {
-        Some(&dest[6..])
+        Some(dest[6..].replace("{{", "{"))
     } else {
         None
     }
@@ -901,8 +902,12 @@ mod tests {
 
     #[test]
     fn app_paths() {
-        assert_eq!(strip_app("{app}\\DataX\\a.lib"), Some("DataX\\a.lib"));
-        assert_eq!(strip_app("{APP}\\Game.exe"), Some("Game.exe"));
+        assert_eq!(
+            strip_app("{app}\\DataX\\a.lib"),
+            Some("DataX\\a.lib".into())
+        );
+        assert_eq!(strip_app("{app}\\Data\\a.{{}"), Some("Data\\a.{}".into()));
+        assert_eq!(strip_app("{APP}\\Game.exe"), Some("Game.exe".into()));
         assert_eq!(strip_app("{tmp}\\x.dll"), None);
         assert_eq!(strip_app("{app}\\"), None);
     }
