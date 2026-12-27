@@ -30,7 +30,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | 9ec797b, a05841e, 20ea69b | Type checks for other systems, the difftest in Rust | Taken |
 | fac7807 | A CMake target for VS Code | Not taken: no CMake is left |
 | 5b27b23, 28000f1, c9e67ac, bba5d6f | Debug builds, lint, tests | Taken |
-| 5b4c978, 0da75c0, b7f9979, 2a92e3e, 81871b4, 5009c74 | Releases, CI, Android build | Taken; the workflows are started by hand here, as before |
+| 5b4c978, 0da75c0, b7f9979, 2a92e3e, 81871b4, 5009c74 | Releases, CI, Android build | Taken |
 | c5257d9 | Sound on the virtual clock | Was here already |
 | 1a0a010, 40a794e, 1a0bbe6, 43afe3e, 676a125, 86f12a5, 781ae3d, 6f3c480, 817346b | Faster translated code, the profiler | Taken |
 | 68bae84, 48d8c2d, cd818f6, 37e1e6c | Showing frames faster, 32-bit frames, BitBlt | Taken |

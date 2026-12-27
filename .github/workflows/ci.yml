@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: MIT
 name: ci
 
-# Runs on every push to main, or by hand; pull_request is off for now.
 on:
   push:
     branches: [main]
-  # pull_request:
+  pull_request:
   workflow_dispatch:
 
 permissions:
