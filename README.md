@@ -19,8 +19,10 @@ recompilation") and runs on a small replacement for the parts of Windows and Dir
 | | Game | What you need |
 |-|------|---------------|
 | <img src="tools/icons/tropico1.svg" width="32" alt=""> | **Tropico** | the GOG installer, English or German (`setup_tropico_2.1.0.14.exe`) |
-| <img src="tools/icons/tropico2.svg" width="32" alt=""> | **Tropico 2: Pirate Cove** | the GOG installer (`setup_tropico2_2.1.0.14.exe`) |
+| <img src="tools/icons/tropico2.svg" width="32" alt=""> | **Tropico 2: Pirate Cove** | the GOG installer, English or German (`setup_tropico2_2.1.0.14.exe`) |
 
+Several languages of a game can be added side by side. GOG's Spanish, French and Italian installers are taken too if
+their executables are the same as the English one's, as the German one's are; we have not had them to try.
 Other releases are refused: the translation is made for these executables.
 
 ## How to play

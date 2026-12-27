@@ -26,6 +26,26 @@ media = [
   { file = "setup_tropico_german_2.1.0.14.exe", kind = "inno", size = 858292824, sha256 = "56c9cfbc59fc027593446d6b8f2b9f2a8d3e25c818c15353064cd26cf4063926" },
 ]
 
+# GOG sells these too. Not seen by us: they work if their programs are the ones below, as the
+# German release's are.
+[[variant]]
+id = "gog-es"
+store = "gog"
+language = "es"
+content = ["base"]
+
+[[variant]]
+id = "gog-fr"
+store = "gog"
+language = "fr"
+content = ["base"]
+
+[[variant]]
+id = "gog-it"
+store = "gog"
+language = "it"
+content = ["base"]
+
 # --- executables -------------------------------------------------------------
 
 [[binary]]
@@ -34,7 +54,7 @@ role = "main"
 treatment = "lift"
 size = 1916928
 sha256 = "402432c20b0f664a72dba997dff4bdb10eaaa0dc8ae16ab96debfddf18890432"
-variants = ["gog-en", "gog-de"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 
 # The statically linked CRT's memcpy and memmove copy a short tail with
 # `sub ecx, 4; jb tail; ...; tail: jmp [ecx*4 + table]`, indexing the table with -4..-1.
@@ -187,7 +207,7 @@ role = "library"
 treatment = "lift"
 size = 291328
 sha256 = "f2ad88706cf898ff489c5b3f19fac5a4d51dd59110b8e919b518c1d0f9a9b73a"
-variants = ["gog-en", "gog-de"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 notes = "The Bink video codec of this release (its own copy)"
 
 [[binary]]
@@ -196,5 +216,5 @@ role = "library"
 treatment = "hle"
 size = 346624
 sha256 = "d0db426ebac97dc410b5130c9c74d19bc04151236df85b012823d6cb3d7fb87c"
-variants = ["gog-en", "gog-de"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 notes = "Miles Sound System: hle/rust/mss32.rs"

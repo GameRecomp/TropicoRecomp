@@ -46,6 +46,8 @@ pub struct Variant {
     pub content: Vec<String>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Empty for a release we have not had in hand.
+    #[serde(default)]
     pub media: Vec<Media>,
 }
 
@@ -307,9 +309,6 @@ pub fn validate(manifests: &[Manifest]) -> Result<(), Error> {
             if !variant_ids.insert(v.id.as_str()) {
                 errs.push(format!("{g}/{}: duplicate variant id", v.id));
             }
-            if v.media.is_empty() {
-                errs.push(format!("{g}/{}: no media", v.id));
-            }
             for md in &v.media {
                 if !is_sha256(&md.sha256) {
                     errs.push(format!("{g}/{}: bad sha256 for {}", v.id, md.file));
@@ -545,8 +544,8 @@ mod tests {
         let ids: Vec<_> = ms.iter().map(|m| m.game.id.as_str()).collect();
         assert_eq!(ids, ["tropico1", "tropico2"]);
         let c = Catalog::new(&ms);
-        let media = ms.iter().flat_map(|m| &m.variants).count();
-        assert_eq!(media, 3);
+        let variants = ms.iter().flat_map(|m| &m.variants).count();
+        assert_eq!(variants, 10);
         let lifted = |m: &Manifest| {
             let lifted = m.binaries.iter().filter(|b| b.treatment == Treatment::Lift);
             lifted.map(|b| b.name.clone()).collect::<Vec<_>>()

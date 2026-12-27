@@ -17,6 +17,35 @@ media = [
   { file = "setup_tropico2_2.1.0.14.exe", kind = "inno", size = 1181036048, sha256 = "fbf1c46a2d6fbe325fcf78cc08097f200990c4b1d43e163ac4f4a8b17c3e5a4e" },
 ]
 
+[[variant]]
+id = "gog-de"
+store = "gog"
+language = "de"
+content = ["base"]
+media = [
+  { file = "setup_tropico2_german_2.1.0.14.exe", kind = "inno", size = 1173946208, sha256 = "933b8ba0940431f44e887bbb65de4cac9cedc1002c7bfab05a000e2749c6357d" },
+]
+
+# GOG sells these too. Not seen by us: they work if their programs are the ones below, as the
+# German release's are.
+[[variant]]
+id = "gog-es"
+store = "gog"
+language = "es"
+content = ["base"]
+
+[[variant]]
+id = "gog-fr"
+store = "gog"
+language = "fr"
+content = ["base"]
+
+[[variant]]
+id = "gog-it"
+store = "gog"
+language = "it"
+content = ["base"]
+
 # --- executables -------------------------------------------------------------
 
 [[binary]]
@@ -25,7 +54,7 @@ role = "main"
 treatment = "lift"
 size = 5959680
 sha256 = "623f22f0766967ae1c6ac793bef671bd89fa33620eacfeb8a68dde3fbe120ec4"
-variants = ["gog-en"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 
 # The statically linked CRT's memcpy and memmove copy a short tail with
 # `sub ecx, 4; jb tail; ...; tail: jmp [ecx*4 + table]`, indexing the table with -4..-1.
@@ -106,7 +135,7 @@ role = "library"
 treatment = "lift"
 size = 358963
 sha256 = "892a51c4056efcb22297a3b44a3491e3f5888f28b08ed1b17030f24acffedb44"
-variants = ["gog-en"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 notes = "The Bink video codec of this release (its own copy)"
 
 [[binary]]
@@ -115,5 +144,5 @@ role = "library"
 treatment = "hle"
 size = 349696
 sha256 = "441b290e7dc6334eb5023cd9b7937739298fdd66c104d4c96e5edcf642ae912d"
-variants = ["gog-en"]
+variants = ["gog-en", "gog-de", "gog-es", "gog-fr", "gog-it"]
 notes = "Miles Sound System: hle/rust/mss32.rs"

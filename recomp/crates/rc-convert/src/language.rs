@@ -67,4 +67,21 @@ mod tests {
         assert_eq!(code_in(b"{}"), None);
         assert_eq!(name_of("gold-de"), Some("Deutsch"));
     }
+
+    #[test]
+    fn either_game_is_known_in_every_language_gog_sells() {
+        for m in crate::lift::manifests().unwrap() {
+            for (said, code) in [
+                ("English", "en"),
+                ("German", "de"),
+                ("Spanish", "es"),
+                ("French", "fr"),
+                ("Italian", "it"),
+            ] {
+                let info = format!("{{ \"language\" : \"{said}\" }}");
+                let found = variant(&m, "gog-en".into(), Some(info.as_bytes()));
+                assert_eq!(found, format!("gog-{code}"));
+            }
+        }
+    }
 }
