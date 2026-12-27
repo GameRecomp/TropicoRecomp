@@ -15,7 +15,8 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+
+use rc_runtime::clock::ticks_ms;
 
 use super::artgen::{self, Asset, Entry, Index};
 
@@ -202,11 +203,11 @@ pub fn make(game_dir: &Path, user_dir: &Path, exe: &Path, w: u32, h: u32, log: i
     log(&format!(
         "art: making the art for {w}x{h} from the game's archives"
     ));
-    let start = Instant::now();
+    let start = ticks_ms();
     if let Some(made) = make_set(&data, &find(game_dir, exe), &out, (w, h), &log) {
         log(&format!(
             "art: {made} pieces of art in {} ms",
-            start.elapsed().as_millis()
+            ticks_ms() - start
         ));
     }
 }

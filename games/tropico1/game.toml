@@ -40,10 +40,12 @@ variants = ["gog-en", "gog-de"]
 # `sub ecx, 4; jb tail; ...; tail: jmp [ecx*4 + table]`, indexing the table with -4..-1.
 # Nothing bounds that for the analysis; `table` is its first entry.
 [binary.discover]
-# Functions discovery leaves out: only code it does not reach calls them.
+# Functions discovery leaves out: only code it does not reach calls them. The last is a tail of
+# another function to it; a patch (resolution) calls it.
 seeds = [
     0x0040122b, 0x0040167c, 0x00401681, 0x00401d7f, 0x004020ef, 0x004610a0,
     0x0048a990, 0x004a4220, 0x004c4990, 0x005511bd, 0x00551ac4,
+    0x00490a60,
 ]
 jump_tables = [
     { at = 0x0054d814, table = 0x0054d908, count = 4 },
