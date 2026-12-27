@@ -5,14 +5,14 @@
 //! - A press of the left button (a finger, a pen) on the world is held back until it either ends
 //!   where it began (it is then given to the game: a click) or moves further than a few pixels:
 //!   then it drags the world, and the game never sees it. Let go while moving, the world glides
-//!   on and slows down.
+//!   on and slows down under a finger; with a mouse or a pen it stops at once.
 //! - The game scrolls when the mouse is at the edge of the screen. With a touch screen, where
 //!   the pointer stays wherever the last finger left it, that is off; the graphics page's box
 //!   that was "Reduced Graphics Shifting" (a switch of the Direct3D device, which means nothing
 //!   to the one here) turns it off for the mouse too.
 //!
 //! The game's own scrolling (the arrow keys, the edge) already goes by the time that passed,
-//! whatever the frame rate; it is only made to start and stop softly.
+//! whatever the frame rate; it is only made to start softly.
 
 use rc_hle::api::{Cpu, Global, ld8, ld32, ret, st32};
 use rc_hle::user32::input;
@@ -40,17 +40,7 @@ const MAP_REDRAW: u32 = 0x18;
 const V_DIRS: u32 = 0x16c;
 const V_SPEED: u32 = 0x170;
 const DIR_OF: u32 = 0x0093_a3d0;
-/// How far (of 200) each of the eight directions goes right and down for a pixel.
-const DIRECTIONS: [(f32, f32); 8] = [
-    (0.0, -200.0),
-    (179.0, -179.0),
-    (200.0, 0.0),
-    (179.0, 179.0),
-    (0.0, 200.0),
-    (-179.0, 179.0),
-    (-200.0, 0.0),
-    (-179.0, -179.0),
-];
+const DIRECTIONS: u32 = 8;
 /// It reaches its full speed after this long.
 const EASE_MS: f32 = 150.0;
 
@@ -110,16 +100,8 @@ static MOTION: Global<Motion> = Global::new(Motion {
     distance: (0.0, 0.0),
 });
 
-/// The game's own scrolling, while it goes on: since when, when it last moved the view, and how
-/// fast.
-#[derive(Clone, Copy)]
-struct Keys {
-    since: u64,
-    last: u64,
-    velocity: (f32, f32),
-}
-
-static KEYS: Global<Option<Keys>> = Global::new(None);
+/// The game's own scrolling, while it goes on: since when.
+static KEYS: Global<Option<u64>> = Global::new(None);
 
 fn speed((x, y): (f32, f32)) -> f32 {
     x.abs() + y.abs()
@@ -143,24 +125,15 @@ fn the_map() -> Option<u32> {
 }
 
 /// The game's scrolling by the keys or the edge: eased in, by the speed it takes for this step.
-fn step_by_keys(c: &mut Cpu, view: u32, full: u32, direction: (f32, f32)) {
+fn step_by_keys(c: &mut Cpu, view: u32, full: u32) {
     let now = peek_ms();
-    let since = match *KEYS.get() {
-        Some(keys) => keys.since,
-        None => {
-            MOTION.get().gliding = false;
-            now
-        }
-    };
+    let since = *KEYS.get().get_or_insert_with(|| {
+        MOTION.get().gliding = false;
+        now
+    });
     let k = ((now - since) as f32 / EASE_MS).min(1.0);
     let k = k * (2.0 - k); // easing out of the start
     let eased = (full as f32 * k.max(0.05)) as u32;
-    let fast = |along: f32| full as f32 * k / 1000.0 * along / 200.0;
-    *KEYS.get() = Some(Keys {
-        since,
-        last: now,
-        velocity: (fast(direction.0), fast(direction.1)),
-    });
     st32(view + V_SPEED, eased);
     original(c, MAP_STEP);
     if ld32(view + V_SPEED) == eased {
@@ -179,20 +152,11 @@ guest_fns! {
         }
         *MAP.get() = (view, peek_ms());
         let (bits, full) = (ld32(view + V_DIRS), ld32(view + V_SPEED));
-        let direction = (1..16)
-            .contains(&bits)
-            .then(|| ld32(DIR_OF + 4 * bits) as usize)
-            .and_then(|d| DIRECTIONS.get(d));
-        if let (Some(&direction), true) = (direction, full != 0) {
-            return step_by_keys(c, view, full, direction);
+        let moves = (1..16).contains(&bits) && ld32(DIR_OF + 4 * bits) < DIRECTIONS;
+        if moves && full != 0 {
+            return step_by_keys(c, view, full);
         }
-        if let Some(keys) = KEYS.get().take() {
-            // It stopped: glide on, from when it last moved the view.
-            let m = MOTION.get();
-            m.velocity = keys.velocity;
-            m.gliding = speed(m.velocity) > GLIDE_FROM;
-            m.last_ms = keys.last;
-        }
+        *KEYS.get() = None; // it stops at once
         if MOTION.get().gliding {
             glide(c); // with the game's step, every frame
         }
@@ -352,7 +316,7 @@ fn released(e: &Event) -> bool {
             if now - m.last_ms > 80 {
                 m.velocity = (0.0, 0.0); // held still before letting go
             }
-            m.gliding = speed(m.velocity) > GLIDE_FROM;
+            m.gliding = e.source == SRC_TOUCH && speed(m.velocity) > GLIDE_FROM;
             m.last_ms = now;
             true
         }
@@ -437,13 +401,19 @@ guest_fns! {
     // ---- the edge ----
 
     /// With edge scrolling off, the pointer is in the middle of the screen as far as the edge is
-    /// concerned: scrolling that began stops, and none begins.
+    /// concerned: scrolling that began stops, and none begins. Else it is where it is on the
+    /// screen: over the HUD, which is drawn lower than the game has it, the game is told a place
+    /// further up, and would never see the bottom edge.
     fn edge_check(c) {
-        if edge_off() {
-            let (screen, esp) = (c.r[ECX], c.r[ESP]);
-            st32(esp + 8, ld32(screen + S_WIDTH) / 2);
-            st32(esp + 12, ld32(screen + S_HEIGHT) / 2);
-        }
+        let (screen, esp) = (c.r[ECX], c.r[ESP]);
+        let (x, y) = if edge_off() {
+            (ld32(screen + S_WIDTH) / 2, ld32(screen + S_HEIGHT) / 2)
+        } else {
+            let (x, y) = resolution::pointer();
+            (x as u32, y as u32)
+        };
+        st32(esp + 8, x);
+        st32(esp + 12, y);
         original(c, EDGE_CHECK);
     }
 

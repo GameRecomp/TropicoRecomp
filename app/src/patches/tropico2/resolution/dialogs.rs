@@ -44,6 +44,13 @@ static DESKTOP: Global<Desktop> = Global::new(Desktop {
     by: (0, 0),
 });
 
+/// Where the pointer is on the screen, whatever the game is told.
+static POINTER: Global<(i32, i32)> = Global::new((0, 0));
+
+pub fn pointer() -> (i32, i32) {
+    *POINTER.get()
+}
+
 /// The pointer, as last seen, is over the HUD as drawn.
 static POINTER_IN_HUD: Global<bool> = Global::new(false);
 
@@ -178,6 +185,7 @@ fn extent(w: u32, depth: u32) -> Option<(i32, i32, i32, i32)> {
 
 /// The pointer over a dialog or the HUD (where they are drawn) is where the game has them.
 fn pointer_map(x: i32, y: i32) -> (i32, i32) {
+    *POINTER.get() = (x, y);
     let within = |(left, top, right, bottom): (i32, i32, i32, i32), x: i32, y: i32| {
         (left..right).contains(&x) && (top..bottom).contains(&y)
     };

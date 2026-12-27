@@ -40,7 +40,7 @@ use rc_runtime::clock::peek_ms;
 use super::{call, call_method, guest_fns, hook, original, preserving};
 use sizes::{SIZE_SETTING, STOCK, changed, setting, size_of};
 
-pub use dialogs::{drawn_by, is_open_hud, on_hud};
+pub use dialogs::{drawn_by, is_open_hud, on_hud, pointer};
 
 /// The setting's width and height (cdecl, the setting as their argument).
 const WIDTH_OF: u32 = 0x0086_7480;

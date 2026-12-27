@@ -41,8 +41,9 @@ a finger, always, as the game has not yet seen where it came down. Then:
   still for a quarter of a second: the game gets the press and goes on from
   there, so sliders and buttons held down work as before.
 
-Let go while moving, the map glides on at the drag's speed and slows down
-(0.4% per millisecond), until the next press.
+A finger that lets go while moving leaves the map gliding on at the drag's
+speed, slowing down (0.4% per millisecond), until the next press. With a
+mouse or a pen it stops at once.
 
 ## Edge scrolling
 
