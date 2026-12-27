@@ -21,6 +21,9 @@ const HIGHEST: u32 = 3072;
 /// The size wanted of the game screen; `None` for the game's own.
 pub static WANTED: Global<Option<(u32, u32)>> = Global::new(None);
 
+/// The interface's size it was taken for, in per cent of the largest that fits.
+pub static INTERFACE: Global<u32> = Global::new(100);
+
 /// The size the screen changes to, which the setting does not say then.
 pub static CHANGING_TO: Global<Option<usize>> = Global::new(None);
 
@@ -73,12 +76,13 @@ pub fn slot_of(screen: (u32, u32)) -> Option<usize> {
         .find(|&s| size_of(s) == screen && changed(s))
 }
 
-/// The interface size for a game screen: the largest of the game's that fits it.
-pub fn slot_for(screen: (u32, u32)) -> usize {
-    let high = height_in_shape(screen);
+/// The interface size for a game screen: the largest of the game's that fits `percent` of its
+/// width and height, the smallest if none does.
+pub fn slot_for(screen: (u32, u32), percent: u32) -> usize {
+    let (wide, high) = (screen.0 * percent, height_in_shape(screen) * percent);
     (1..STOCK.len())
         .rev()
-        .find(|&s| STOCK[s].1 <= high && STOCK[s].0 <= screen.0)
+        .find(|&s| STOCK[s].1 * 100 <= high && STOCK[s].0 * 100 <= wide)
         .unwrap_or(0)
 }
 
@@ -100,9 +104,13 @@ mod tests {
 
     #[test]
     fn the_interface_for_a_screen() {
-        assert_eq!(slot_for((1920, 1080)), 3);
-        assert_eq!(slot_for((2560, 1440)), 4);
-        assert_eq!(slot_for((1706, 960)), 2);
-        assert_eq!(slot_for((700, 500)), 0);
+        assert_eq!(slot_for((1920, 1080), 100), 3);
+        assert_eq!(slot_for((2560, 1440), 100), 4);
+        assert_eq!(slot_for((1706, 960), 100), 2);
+        assert_eq!(slot_for((700, 500), 100), 0);
+        assert_eq!(slot_for((1920, 1080), 75), 2);
+        assert_eq!(slot_for((1920, 1080), 50), 0);
+        assert_eq!(slot_for((2560, 1440), 75), 3);
+        assert_eq!(slot_for((2560, 1440), 50), 1);
     }
 }

@@ -110,6 +110,11 @@ pub fn follows() -> bool {
     rc_platform::display_get().game_w < 0
 }
 
+/// How large the interface is to be, in per cent of the largest that fits.
+pub fn interface() -> u32 {
+    rc_platform::display_get().interface.clamp(50, 100) as u32
+}
+
 /// The size the game screen is a scale of.
 fn base_size() -> Option<(u32, u32)> {
     let d = rc_platform::display_get();

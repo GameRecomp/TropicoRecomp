@@ -9,7 +9,9 @@ edge scrolling only where it helps, as for Tropico
 
 - The island is drawn by a view of class `TMapView` (vtable `0x0093a438`),
   a window whose parent takes the mouse for it. Other map views (not shown)
-  exist beside it.
+  exist beside it, and one in the HUD's wheel (in `'_cir'`), shown while a
+  building or person is selected: the patch must not take that one for the
+  island's, or nothing can be dragged meanwhile.
 - Every pass, `0x006c1d20` (the view's scroll step, thiscall) scrolls the
   view in the directions at `+0x16c` (bits from `0x0093a410` to
   `0x0093a41c`) at the speed at `+0x170` (`MapScrollSpeed` of

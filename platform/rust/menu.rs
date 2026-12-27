@@ -101,6 +101,13 @@ pub fn settings_rows(ui: &mut egui::Ui) {
             });
             ui.end_row();
 
+            ui.label(tr("Panel in two parts", "Geteilte Leiste"));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut d.split_hud, "");
+                ui.weak("Tropico 2");
+            });
+            ui.end_row();
+
             ui.label(tr("Scaling", "Skalierung"));
             egui::ComboBox::from_id_salt("filter")
                 .selected_text(filter_label(d.filter))

@@ -28,6 +28,9 @@ pub struct Display {
     /// The size of the game's own interface (panel, menus, texts), in hundredths of the largest
     /// that fits: 50 to 100. A smaller one leaves more of the world to see.
     pub interface: i32,
+    /// Tropico 2's panel in two parts, in the screen's bottom corners, with the island to see
+    /// between them.
+    pub split_hud: bool,
     /// The mouse pointer is the system's, not one the game draws.
     pub hardware_cursor: bool,
     /// A gamepad moves the pointer and clicks.
@@ -53,6 +56,7 @@ impl Default for Display {
             max_fps: 0,
             game_scale: 10,
             interface: 100,
+            split_hud: false,
             hardware_cursor: true,
             gamepad: true,
             overlay: 0,
@@ -121,6 +125,7 @@ pub fn set(d: &mut Display, key: &str, value: &str) {
                 u8::from(yes(value))
             };
         }
+        "split_hud" => d.split_hud = yes(value),
         "skip_intro" => d.skip_intro = yes(value),
         "cursor_size" => d.cursor_size = u8::try_from(number(value)).unwrap_or(0).min(4),
         "resolution" => {
@@ -231,6 +236,7 @@ pub fn display_load(user_dir: Option<&Path>) {
         ("RC_FPS", "fps"),
         ("RC_GAME_SCALE", "game_scale"),
         ("RC_INTERFACE", "interface"),
+        ("RC_SPLIT_HUD", "split_hud"),
         ("RC_HARDWARE_CURSOR", "hardware_cursor"),
         ("RC_SHOW_FPS", "show_fps"),
         ("RC_SKIP_INTRO", "skip_intro"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Widescreen and the window's size: the game screen as large as the window (or the chosen
 //! resolution) divided by a scale, the interface at the largest of the game's sizes that fits
-//! it.
+//! it, or that part of it the settings give the interface.
 //!
 //! The game offers five screen sizes (640x480 to 1600x1200) and has its interface drawn for
 //! each: the art of a size and where every piece goes. The interface keeps its size; the screen
@@ -30,6 +30,7 @@ mod dialogs;
 mod hud;
 mod pages;
 mod sizes;
+mod split;
 
 use rc_hle::api::{Cpu, Global, arg, ld32, ret, st32};
 use rc_hle::ddraw::{rc_ddraw_add_mode, rc_ddraw_mode};
@@ -39,7 +40,7 @@ use rc_runtime::clock::peek_ms;
 use super::{call, call_method, guest_fns, hook, original, preserving};
 use sizes::{SIZE_SETTING, STOCK, changed, setting, size_of};
 
-pub use dialogs::drawn_by;
+pub use dialogs::{drawn_by, is_open_hud, on_hud};
 
 /// The setting's width and height (cdecl, the setting as their argument).
 const WIDTH_OF: u32 = 0x0086_7480;
@@ -84,7 +85,7 @@ guest_fns! {
 
     /// From the message loop: when the window has kept another size for half a second, the game
     /// screen follows it (and its interface size, and the scale if it no longer fits); so it
-    /// does when the settings menu has changed the resolution. Outside the game screen (the
+    /// does when the settings menu has changed the resolution or the interface's size. Outside the game screen (the
     /// menus), the size setting is kept at the interface size for the game screen.
     fn watch_window(c) {
         let watch = WATCH.get();
@@ -97,32 +98,36 @@ guest_fns! {
             watch.pending = None;
             return;
         };
+        let wanted = (shape, pages::interface());
         if let Some(slot) = setting() {
-            let fitting = sizes::slot_for(shape);
+            let fitting = sizes::slot_for(shape, wanted.1);
             if mode() != size_of(slot) && sizes::CHANGING_TO.get().is_none() && slot != fitting {
                 st32(SIZE_SETTING, fitting as u32);
             }
         }
-        if *sizes::WANTED.get() == Some(shape) {
+        if (*sizes::WANTED.get(), *sizes::INTERFACE.get()) == (Some(shape), wanted.1) {
             watch.pending = None;
             return;
         }
         match watch.pending {
-            Some((pending, since)) if pending == shape => {
+            Some((pending, since)) if pending == wanted => {
                 if now - since >= SETTLED_MS {
                     watch.pending = None;
                     reshape(c, Some(shape));
                 }
             }
-            _ => watch.pending = Some((shape, now)),
+            _ => watch.pending = Some((wanted, now)),
         }
     }
 }
 
+/// A game screen's size, and the interface's in per cent of the largest.
+type Wanted = ((u32, u32), u32);
+
 struct Watch {
     last_look: u64,
-    /// A game screen the window asks for, and since when.
-    pending: Option<((u32, u32), u64)>,
+    /// What is asked for, and since when.
+    pending: Option<(Wanted, u64)>,
 }
 
 static WATCH: Global<Watch> = Global::new(Watch {
@@ -144,12 +149,14 @@ fn reshape(c: &mut Cpu, shape: Option<(u32, u32)>) {
     let slot = setting();
     let mode = mode();
     let showing = slot.is_some_and(|s| mode == size_of(s));
+    let interface = pages::interface();
     *sizes::WANTED.get() = shape;
+    *sizes::INTERFACE.get() = interface;
     pages::forget_labels();
     let Some(slot) = slot else {
         return;
     };
-    let to = shape.map_or(slot, sizes::slot_for);
+    let to = shape.map_or(slot, |s| sizes::slot_for(s, interface));
     let ((w, h), (iw, ih)) = (size_of(to), STOCK[to]);
     eprintln!("widescreen: the game screen at {w}x{h} (the interface at {iw}x{ih})");
     if !showing {
@@ -177,6 +184,7 @@ fn reshape(c: &mut Cpu, shape: Option<(u32, u32)>) {
 
 pub fn register() {
     *sizes::WANTED.get() = pages::shape_now();
+    *sizes::INTERFACE.get() = pages::interface();
     for slot in (0..STOCK.len()).filter(|&s| changed(s)) {
         let (w, h) = size_of(slot);
         rc_ddraw_add_mode(w, h);

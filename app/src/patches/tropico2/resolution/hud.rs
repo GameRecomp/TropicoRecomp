@@ -9,17 +9,19 @@
 //! behind the HUD). On a higher screen the HUD's part stays where the layout puts it and is
 //! drawn lower. The bar is arranged for the whole width when it is drawn.
 
-use rc_hle::api::{Cpu, Global, ld32, st8, st32};
+use rc_hle::api::{Cpu, Global, arg, ld32, st8, st32};
 use rc_hle::ddraw::{rc_ddraw_stretch_next, rc_ddraw_widen_next};
 use rc_runtime::cpu::{ECX, ESP};
 use rc_runtime::dispatch::on_point;
+use rc_runtime::process::PATCH_VARS;
 
 use super::super::{
     W_HEIGHT, W_NAME, W_PLACE, W_RECT, W_SHOWN, W_WIDTH, call_method, children, guest_fns, hook,
-    int, local, name, original, parent, preserving, with_parents,
+    int, local, name, original, parent, preserving, rect, with_parents,
 };
 use super::dialogs;
 use super::sizes::{STOCK, slot_of};
+use super::split;
 
 /// In the root window's layout, the calls of the parts' resize method (ecx the part, the width
 /// and the height on the stack): the HUD's part, then the world's. The screen's width and height
@@ -42,6 +44,8 @@ const IMAGE_DRAW: u32 = 0x008d_ffb0;
 /// A picture is drawn by its image (thiscall: the surface, x, y, width and height (an image
 /// window passes its own), and the source's x and y).
 const PICTURE_DRAW: u32 = 0x008e_a170;
+/// A clip of the patch's own, in guest memory.
+const VAR_CLIP: u32 = PATCH_VARS + 0x20;
 /// A window is destroyed (thiscall; every window's destructor ends in this one, also for windows
 /// that are members of another, such as the HUD's part in the root).
 const WINDOW_GONE: u32 = 0x008d_ce40;
@@ -61,7 +65,7 @@ pub static HUD: Global<Hud> = Global::new(Hud { part: 0, down: 0 });
 
 /// How a piece is drawn wider.
 #[derive(Clone, Copy)]
-enum How {
+pub enum How {
     /// Its middle repeated (the planks).
     Middles,
     /// One column stretched between its halves (the rail's flat piece, a moulding whose shading
@@ -137,6 +141,29 @@ static BAR: Global<Bar> = Global::new(Bar::NONE);
 pub fn bar() -> Option<u32> {
     let bar = BAR.get().window;
     (bar != 0).then_some(bar)
+}
+
+/// The bar arranged for a wider screen.
+pub struct Moved {
+    pub window: u32,
+    /// The size's own width, and how much wider the bar is.
+    pub own: u32,
+    pub by: u32,
+}
+
+pub fn moved() -> Option<Moved> {
+    let bar = BAR.get();
+    let undo = bar.undo.iter().find(|u| u.0 == bar.window)?;
+    Some(Moved {
+        window: bar.window,
+        own: undo.2,
+        by: bar.moved as u32,
+    })
+}
+
+/// How wide the picture is of a piece that fills the bar's width.
+pub fn picture_width(w: u32) -> Option<u32> {
+    BAR.get().tiles.iter().find(|t| t.0 == w).map(|t| t.1)
 }
 
 /// A window's rectangle and its children's from their places.
@@ -307,16 +334,27 @@ const TILE_EDGE: u32 = 6;
 
 /// A part of a piece's picture, while the piece is drawn once more further right.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
-struct Copy {
+pub struct Copy {
     /// Where, from the piece's left.
-    at: u32,
-    /// The columns taken from the picture.
-    from: u32,
-    width: u32,
+    pub at: u32,
+    /// The columns taken from the picture (0 wide: as the game draws it).
+    pub from: u32,
+    pub width: u32,
+    /// The rows left out at the picture's top.
+    pub down: u32,
+    /// Drawn in another rectangle than the piece's: x, y, width, height.
+    pub instead: Option<(i32, i32, i32, i32)>,
     /// The one column is stretched this wide, and is the most typical one within a range.
-    stretch: Option<(u32, u32)>,
+    pub stretch: Option<(u32, u32)>,
     /// The pattern is drawn this wide.
-    widen: u32,
+    pub widen: u32,
+}
+
+impl Copy {
+    /// The picture as the game draws it.
+    pub fn whole() -> Copy {
+        Copy::default()
+    }
 }
 
 static COPY: Global<Option<Copy>> = Global::new(None);
@@ -343,7 +381,7 @@ fn copies(how: How, piece: u32, total: u32, gap: std::ops::Range<i32>) -> Vec<Co
                 from: half,
                 width: 1,
                 stretch: Some((gap.len() as u32, piece / 4)),
-                widen: 0,
+                ..Copy::default()
             };
             let right = Copy {
                 at: total - piece + half,
@@ -445,7 +483,12 @@ guest_fns! {
         if let Some(copy) = *COPY.get() {
             let esp = c.r[ESP];
             st32(esp + 8, ld32(esp + 8).wrapping_add(copy.at));
-            st32(esp + 16, copy.width);
+            if copy.width != 0 {
+                st32(esp + 16, copy.width);
+            }
+            if copy.down != 0 {
+                st32(esp + 28, ld32(esp + 28).wrapping_add(copy.down));
+            }
             st32(esp + 24, ld32(esp + 24).wrapping_add(copy.from));
             if let Some((width, range)) = copy.stretch {
                 rc_ddraw_stretch_next(width, range);
@@ -466,30 +509,61 @@ guest_fns! {
             dialogs::see_desktop(w);
         }
         children(w).for_each(fix_place);
+        if split::draw(c, w) {
+            return;
+        }
         let tile = BAR.get().tiles.iter().find(|t| t.0 == w).copied();
         let total = ld32(w + W_WIDTH);
-        let Some((_, piece, how)) = tile.filter(|t| t.1 > 8 * TILE_EDGE && t.1 < total) else {
-            return original(c, IMAGE_DRAW);
-        };
-        let esp = c.r[ESP];
-        let entry = [ld32(esp), ld32(esp + 4), ld32(esp + 8)];
-        // The part of the gap within this drawing's clip.
-        let (left, clip) = (int(w + W_RECT), entry[2]);
-        let start = (piece / 2) as i32;
-        let end = start + (total - piece) as i32;
-        let gap = start.max(int(clip) - left)..end.min(int(clip + 8) - left);
-        for copy in copies(how, piece, total, gap) {
-            // Entered anew, with what the last draw took off the stack.
-            c.r[ESP] = esp;
-            for (at, v) in (esp..).step_by(4).zip(entry) {
-                st32(at, v);
+        match tile {
+            Some((_, piece, how)) if piece > 8 * TILE_EDGE && piece < total => {
+                draw_wider(c, w, how, piece, total);
             }
-            c.r[ECX] = w;
-            *COPY.get() = Some(copy);
-            original(c, IMAGE_DRAW);
+            _ => original(c, IMAGE_DRAW),
         }
-        *COPY.get() = None;
     }
+}
+
+/// Draw a piece, whose drawing the game has just entered, `total` wide with its picture, `piece`
+/// wide.
+pub fn draw_wider(c: &mut Cpu, w: u32, how: How, piece: u32, total: u32) {
+    // The part of the gap within this drawing's clip.
+    let (left, clip) = (int(w + W_RECT), arg(c, 1));
+    let start = (piece / 2) as i32;
+    let end = start + total as i32 - piece as i32;
+    let gap = start.max(int(clip) - left)..end.min(int(clip + 8) - left);
+    draw_copies(c, w, &copies(how, piece, total, gap));
+}
+
+fn set(at: u32, rect: [i32; 4]) {
+    for (at, v) in (at..).step_by(4).zip(rect) {
+        st32(at, v as u32);
+    }
+}
+
+/// Draw parts of a piece's picture, where the game has just entered its drawing.
+pub fn draw_copies(c: &mut Cpu, w: u32, parts: &[Copy]) {
+    let esp = c.r[ESP];
+    let entry = [ld32(esp), ld32(esp + 4), ld32(esp + 8)];
+    for part in parts {
+        // Entered anew, with what the last draw took off the stack.
+        c.r[ESP] = esp;
+        for (at, v) in (esp..).step_by(4).zip(entry) {
+            st32(at, v);
+        }
+        let own = rect(w);
+        if let Some((x, y, width, height)) = part.instead {
+            set(w + W_RECT, [x, y, width, height]);
+            set(VAR_CLIP, [x, y, x + width, y + height]);
+            st32(esp + 8, VAR_CLIP);
+        }
+        c.r[ECX] = w;
+        *COPY.get() = Some(*part);
+        original(c, IMAGE_DRAW);
+        if part.instead.is_some() {
+            set(w + W_RECT, own.into());
+        }
+    }
+    *COPY.get() = None;
 }
 
 pub fn register() {

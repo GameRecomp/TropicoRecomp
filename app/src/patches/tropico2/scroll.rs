@@ -23,8 +23,8 @@ use rc_runtime::dispatch::on_point;
 use rc_runtime::process::PATCH_VARS;
 
 use super::{
-    W_KIDS, W_MOUSE, call, call_method, guest_fns, hook, is_shown, original, parent, preserving,
-    rect, resolution, with_parents,
+    W_KIDS, W_MOUSE, W_NAME, call, call_method, guest_fns, hook, is_shown, name, original, parent,
+    preserving, rect, resolution, with_parents,
 };
 
 /// The world's view (class TMapView): its scroll step (thiscall, called every pass) and its
@@ -73,6 +73,9 @@ const DEVICE_READS: [(u32, u32); 4] = [
     (0x008b_9682, 0x008b_9689),
     (0x008b_9bb3, 0x008b_9bba),
 ];
+
+/// The window in the HUD's wheel that holds the view of what is selected.
+const WHEEL_VIEW: u32 = name(b"_cir");
 
 /// The distance to scroll by, in guest memory.
 const VAR_DISTANCE: u32 = PATCH_VARS + 0x10;
@@ -166,10 +169,12 @@ fn step_by_keys(c: &mut Cpu, view: u32, full: u32, direction: (f32, f32)) {
 }
 
 guest_fns! {
-    /// The step runs for every map view, the island's and others that are not shown.
+    /// The step runs for every map view: the island's, others that are not shown, and the one
+    /// in the HUD's wheel, which shows the building or person selected.
     fn map_step(c) {
         let view = c.r[ECX];
-        if !is_shown(view) {
+        let in_wheel = || with_parents(view).any(|w| ld32(w + W_NAME) == WHEEL_VIEW);
+        if !is_shown(view) || in_wheel() {
             return original(c, MAP_STEP);
         }
         *MAP.get() = (view, peek_ms());
@@ -201,7 +206,8 @@ guest_fns! {
 /// The game also asks a window's behaviours, which may turn a point down (a round button's
 /// corners): that is left out.
 fn window_at(w: u32, x: i32, y: i32, depth: u32) -> Option<u32> {
-    if w == 0 || depth > 32 {
+    // Nothing of the HUD is there (`on_map` has looked).
+    if w == 0 || depth > 32 || resolution::is_open_hud(w) {
         return None;
     }
     let (dx, dy) = resolution::drawn_by(w);
@@ -235,6 +241,9 @@ fn on_map(x: i32, y: i32) -> bool {
     let Some(map) = the_map() else {
         return false;
     };
+    if resolution::on_hud(x, y) {
+        return false;
+    }
     let top = with_parents(map).last().unwrap_or(map);
     window_at(top, x, y, 0).is_some_and(|w| w == map || w == parent(map))
 }

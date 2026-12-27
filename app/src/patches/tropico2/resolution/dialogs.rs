@@ -20,6 +20,7 @@ use super::super::{
 };
 use super::hud::{self, HUD, place};
 use super::sizes::{STOCK, slot_of};
+use super::split;
 
 /// A window and the windows in it are drawn (thiscall: the surface and the clip; a window clips
 /// with its rectangle).
@@ -188,16 +189,27 @@ fn pointer_map(x: i32, y: i32) -> (i32, i32) {
     if shown.any(|w| extent(w, 0).is_some_and(|e| within(e, dx, dy))) {
         return (dx, dy);
     }
-    let hud = HUD.get();
-    if hud.part != 0 && hud.down != 0 && is_shown(hud.part) {
-        let (left, top, width, height) = rect(hud.part);
-        let up = y - hud.down;
-        if within((left, top, left + width, top + height), x, up) {
-            *POINTER_IN_HUD.get() = true;
-            return (x, up);
-        }
+    if on_hud(x, y) {
+        *POINTER_IN_HUD.get() = true;
+        return (x, y - HUD.get().down);
     }
     (x, y)
+}
+
+/// Something of the HUD is drawn at (x, y) on the screen.
+pub fn on_hud(x: i32, y: i32) -> bool {
+    let hud = HUD.get();
+    hud.part != 0 && is_shown(hud.part) && split::covers(hud.part, x, y - hud.down)
+}
+
+/// The world shows through the HUD's part where nothing of it is drawn.
+fn open_hud() -> bool {
+    HUD.get().down != 0 || split::on()
+}
+
+/// `w` is the HUD's part, and the world shows through it.
+pub fn is_open_hud(w: u32) -> bool {
+    w == HUD.get().part && open_hud()
 }
 
 guest_fns! {
@@ -207,7 +219,8 @@ guest_fns! {
     /// keeps its foot where the stock layout has it, in screen coordinates, and is placed by that
     /// less its parent's rectangle, which is moved then (after a change of size it happens in the
     /// first draw). Such a place is moved back by as much afterwards; else the gauge stays too
-    /// high until it changes again.
+    /// high until it changes again. One the game has just taken out of hiding (the view of a
+    /// building in the wheel) is placed right.
     fn tree_draw(c) {
         let w = c.r[ECX];
         let Some(by) = moved(w) else {
@@ -225,7 +238,7 @@ guest_fns! {
         shift_rects(w, back);
         for p in before {
             let (x, y) = place_of(p.window);
-            if (x, y) != p.place && x != HIDDEN_AT {
+            if (x, y) != p.place && x != HIDDEN_AT && p.place.0 != HIDDEN_AT {
                 let dx = if x == p.place.0 { 0 } else { by.0 };
                 let dy = if y == p.place.1 { 0 } else { by.1 };
                 add(p.window + W_PLACE, (dx, dy));
@@ -234,10 +247,10 @@ guest_fns! {
         }
     }
 
-    /// The HUD is not where the pointer is unless it is over the HUD as drawn.
+    /// The HUD is not where the pointer is unless it is over something of the HUD as drawn.
     fn hit_test(c) {
         let hud = HUD.get();
-        if hud.down != 0
+        if open_hud()
             && !*POINTER_IN_HUD.get()
             && with_parents(c.r[ECX]).any(|k| k == hud.part)
         {

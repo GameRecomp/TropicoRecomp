@@ -2,7 +2,7 @@
 //! The program's own words in the languages the games come in, besides the English and German
 //! that stand where they are used: [English, Spanish, French, Italian, Polish].
 
-pub const WORDS: [[&str; 5]; 43] = [
+pub const WORDS: [[&str; 5]; 44] = [
     [
         "Pixel exact",
         "Píxel exacto",
@@ -224,6 +224,13 @@ pub const WORDS: [[&str; 5]; 43] = [
         "Taille de l'interface",
         "Dimensione dell'interfaccia",
         "Rozmiar interfejsu",
+    ],
+    [
+        "Panel in two parts",
+        "Panel en dos partes",
+        "Panneau en deux parties",
+        "Pannello in due parti",
+        "Panel w dwóch częściach",
     ],
     [
         "Installer, zip …",

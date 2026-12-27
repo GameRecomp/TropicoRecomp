@@ -128,6 +128,35 @@ so by the distance the piece moved too far left (no stock layout puts a
 child there); when the piece's window is drawn, such children move back by
 that distance (before they are drawn, as outside they would be skipped).
 
+## The HUD in two parts
+
+With `split_hud` set, the bar's blocks stand in the screen's bottom corners
+and the world shows between them (`split.rs`). The art allows it without cut
+edges: the left block (map, build buttons) and the right one (the wheel) both
+end in an upright moulding, and everything between them is in pieces of its
+own. The bar is arranged as above; only the drawing differs, so the setting
+applies at once:
+
+- the rail (`'bal0'`, `'bac0'`, `'bar0'`) and the balustrade (`'bak0'`) are
+  not drawn. Of `'bar0'` its top right corner is, as it holds the end of the
+  right block's cornice;
+- the planks stay across the whole width: they hold the status line;
+- while a panel (`'_deb'`) is open, `'bak0'` (the grid behind it, as wide as
+  the panel) is drawn at its own width, the flat rail above it stretched to
+  that width, and the panel closed on its right with a post, which is the
+  left edge of the right block's piece (`'whel'`). An image window draws
+  nothing for a clip outside its rectangle, so the rectangle is the post's
+  for that draw.
+
+It needs a screen wider than the size's own; on others the bar is whole.
+
+The pointer is on the HUD only where one of its pieces is drawn; elsewhere
+the hit test finds nothing in the HUD, so clicks and drags between the blocks
+reach the world. That holds for the whole bar too on a screen higher than the
+size's own: above the rail, beside the blocks, the HUD's part is empty but
+used to count as the HUD, and a click there went to the world higher up by as
+much as the HUD is drawn lower.
+
 ## The HUD at the bottom, dialogs in the middle
 
 On a screen higher than the size's own, the game keeps the HUD's part where
@@ -139,7 +168,13 @@ hold its pieces too high. So:
 
 - the HUD's part (the root's `+0x198`) is drawn lower by the extra height,
   as dialogs are drawn moved (below);
-- the pointer over the HUD as drawn is moved up by as much for the game;
+- what the game places while the part is drawn, from its rectangle as moved
+  then, is moved back by as much after; but not a window it takes out of
+  hiding (at x -10000) then, such as the view of a building in the wheel,
+  which is placed relative to its parent (moved as well, the view was black
+  from the top by as much as the HUD is drawn lower);
+- the pointer over a piece of the HUD as drawn is moved up by as much for
+  the game;
 - the game's hit test (`0x008df1d0`, thiscall on a window: x and y; it is
   also asked of windows in the HUD directly, such as the bar) finds nothing
   in the HUD for a pointer over the world where the HUD is in the layout;
@@ -213,7 +248,7 @@ loop.
   slider titles of their own.
 - A chosen button sets the variable (`0x0058ecb0`) and sends `'stat'` to the
   page, whose handler compares the control's name with `'rend'` at
-  `0x006d2e52`. The patch sets the filter there (config.json's `pixels`),
+  `0x006d2e52`. The patch sets the filter there (config.json's `filter`),
   and clears the name, so the handler does nothing more.
 - The size changes while playing: the current screen (`0x006cf0e0`, no
   arguments) changes to a size with its method at vtable `+0x70` (the size,
@@ -248,4 +283,16 @@ for Tropico 2 the size the game screen is a scale of. `window` takes the
 window's (the screen's in full screen, the page's in a browser) and follows
 it; WxH takes that; `off` keeps the game's own sizes and 4:3 (the slider
 then picks the interface size, as in the game). `game_scale` is the scale,
-`pixels` (`sharp` or `smooth`) the filter; the graphics page writes both.
+`filter` the filter; the graphics page writes both.
+
+`interface` (50 to 100) is how much of the game screen the interface size may
+take, in per cent: it is the largest of the game's five whose width and height
+are within that part of the screen's, at least 640x480. 100 is the largest
+that fits. As the sizes are few, several values give the same one: at
+1920x1080, 100 and 95 give 1280x1024, 75 to 90 give 1024x768, 60 and 70
+800x600, 50 640x480. A change in the settings menu is taken like a new window
+size: after half a second, laying the game screen out anew. The settings'
+pages of the game do not offer it: a slider has five fixed stops with labels
+of the sizes' art, and the page has no room for a further row.
+
+`split_hud` is the HUD in two parts (above).
