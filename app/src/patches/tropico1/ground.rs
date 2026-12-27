@@ -12,7 +12,7 @@ use rc_hle::api::ret;
 use rc_runtime::cpu::{Cpu, ECX};
 use rc_runtime::dispatch::hook;
 use rc_runtime::imports::call_guest;
-use rc_runtime::mem::{self, ld8, ld16, ld32, st32};
+use rc_runtime::mem::{self, ld8, ld32, st32};
 
 const DRAW_TILE: u32 = 0x0054_5120;
 const DRAW_TRIANGLE: u32 = 0x0054_6e00;

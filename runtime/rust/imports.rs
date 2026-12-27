@@ -44,7 +44,7 @@ static KNOWN: [AtomicPtr<()>; MAX] = [const { AtomicPtr::new(std::ptr::null_mut(
 #[inline]
 pub fn known(addr: u32) -> Option<GuestFn> {
     let off = addr.wrapping_sub(BASE);
-    if off % STRIDE != 0 || TRACE.load(Ordering::Relaxed) {
+    if !off.is_multiple_of(STRIDE) || TRACE.load(Ordering::Relaxed) {
         return None;
     }
     let f = KNOWN.get((off / STRIDE) as usize)?.load(Ordering::Acquire);
