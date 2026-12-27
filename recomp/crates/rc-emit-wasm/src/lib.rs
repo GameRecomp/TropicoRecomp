@@ -32,6 +32,8 @@
 //!
 //! The output is a function of the input only.
 
+mod fpu;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rc_ir::flags::{ALL as ALL_FLAGS, FLAGS, FlagUse};
@@ -55,7 +57,12 @@ pub mod layout {
     pub const R: u64 = 0;
     pub const FLAGS: u64 = 32;
     pub const DF: u64 = 38;
+    /// The x87 registers, `double st[8]`, and `top`.
+    pub const FPU_STACK: u64 = 40;
+    pub const FPU_TOP: u64 = 104;
     pub const FPU_CONTROL: u64 = 106;
+    pub const FPU_STATUS: u64 = 108;
+    pub const FPU_TAG: u64 = 110;
     pub const FS_BASE: u64 = 112;
     pub const MEM: u64 = 120;
     pub const HELPERS: u64 = 124;
@@ -115,6 +122,8 @@ const F_TRAP: u32 = 1;
 const F_CPUID: u32 = 2;
 const F_RDTSC: u32 = 3;
 const F_FPU: u32 = 4;
+/// Imported still, to keep the helpers' order; the status word is read in place.
+#[allow(dead_code)]
 const F_FSTSW: u32 = 5;
 const F_POINT: u32 = 6;
 /// `rc.mmx(c, op, a, b) -> i64`: one MMX operation (`op`: the `rc_ir::MmxOp` in declaration
@@ -413,6 +422,7 @@ struct Emitter<'a> {
     free32: Vec<u32>,
     free64: Vec<u32>,
     free128: Vec<u32>,
+    free_double: Vec<u32>,
     /// Block starts: address to case number.
     cases: BTreeMap<u32, u32>,
     /// The case being emitted, and the frames opened inside it.
@@ -433,6 +443,7 @@ impl<'a> Emitter<'a> {
             free32: Vec::new(),
             free64: Vec::new(),
             free128: Vec::new(),
+            free_double: Vec::new(),
             cases: BTreeMap::new(),
             case: 0,
             frames: Vec::new(),
@@ -607,6 +618,19 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// An x87 operation by the runtime's helper.
+    fn fpu_helper(&mut self, op: &Fpu) {
+        let (code, arg) = fpu_encode(op);
+        self.i().local_get(L_C).i32_const(code as i32);
+        match arg {
+            Some(e) => self.exact(e, W::B32),
+            None => {
+                self.i().i32_const(0);
+            }
+        }
+        self.i().call(F_FPU);
+    }
+
     /// The host address of guest address `a`.
     fn address(&mut self, a: &E) {
         self.exact(a, W::B32);
@@ -644,13 +668,7 @@ impl<'a> Emitter<'a> {
                     .i64_load(mem(layout::MM + 8 * u64::from(*n), 3));
             }
             E::Mmx(op, a, b) => self.mmx(*op, a, b),
-            E::FpuStatus => {
-                self.i()
-                    .local_get(L_C)
-                    .call(F_FSTSW)
-                    .i32_const(0xffff)
-                    .i32_and();
-            }
+            E::FpuStatus => self.fpu_status(),
             E::FpuControl => {
                 self.i()
                     .local_get(L_C)
@@ -1396,15 +1414,9 @@ impl<'a> Emitter<'a> {
                 self.load_state(0);
             }
             S::Fpu(op) => {
-                let (code, arg) = fpu_encode(op);
-                self.i().local_get(L_C).i32_const(code as i32);
-                match arg {
-                    Some(e) => self.exact(e, W::B32),
-                    None => {
-                        self.i().i32_const(0);
-                    }
+                if !self.fpu(op) {
+                    self.fpu_helper(op);
                 }
-                self.i().call(F_FPU);
             }
             S::Point(at) => {
                 self.spill(ALL_FLAGS);

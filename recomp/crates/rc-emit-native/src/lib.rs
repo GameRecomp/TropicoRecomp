@@ -46,7 +46,12 @@ pub mod layout {
     /// cf, pf, af, zf, sf, of, df: one byte each.
     pub const FLAGS: i32 = 32;
     pub const DF: i32 = 38;
+    /// The x87 registers, `double st[8]`, and `top`.
+    pub const FPU_STACK: i32 = 40;
+    pub const FPU_TOP: i32 = 104;
     pub const FPU_CONTROL: i32 = 106;
+    pub const FPU_STATUS: i32 = 108;
+    pub const FPU_TAG: i32 = 110;
     pub const FS_BASE: i32 = 112;
     pub const MEM: i32 = 120;
     pub const HELPERS: i32 = 128;
@@ -65,10 +70,9 @@ mod helper {
     /// `void (rc_cpu *c)`, on the registers in `c`.
     pub const CPUID: i32 = 2;
     pub const RDTSC: i32 = 3;
-    /// `void (rc_cpu *c, uint32_t code, uint32_t arg)`: one x87 operation.
+    /// `void (rc_cpu *c, uint32_t code, uint32_t arg)`: one x87 operation. (5, the x87 status
+    /// word, is used by older blobs only.)
     pub const FPU: i32 = 4;
-    /// `uint32_t (rc_cpu *c)`: the x87 status word.
-    pub const FSTSW: i32 = 5;
     /// `void (rc_cpu *c, uint32_t addr)`: a patch point, on the state in `c`.
     pub const POINT: i32 = 6;
     /// `void (rc_cpu *c, uint32_t code)`: a repeated string copy or fill, on the registers in
@@ -944,16 +948,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .ins()
                     .load(types::I32, MemFlagsData::trusted(), self.c, layout::FS_BASE)
             }
-            E::FpuStatus => {
-                let v = self.helper(helper::FSTSW, &[], true).unwrap_or(self.c);
-                self.b.ins().ireduce(types::I16, v)
-            }
-            E::FpuControl => self.b.ins().load(
-                types::I16,
-                MemFlagsData::trusted(),
-                self.c,
-                layout::FPU_CONTROL,
-            ),
+            E::FpuStatus => self.fpu_status(),
+            E::FpuControl => self.fpu_control(),
             E::Load(w, a) => {
                 let p = self.address(a);
                 self.b.ins().load(ty(*w), Self::guest(), p, 0)
@@ -1224,15 +1220,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 };
                 self.load_state(0);
             }
-            S::Fpu(op) => {
-                let (code, arg) = fpu::encode(op);
-                let arg = match arg {
-                    Some(e) => self.exact(e, W::B32),
-                    None => self.c32(0),
-                };
-                let code = self.c32(code);
-                self.helper(helper::FPU, &[code, arg], false);
-            }
+            S::Fpu(op) => self.fpu(op),
             S::Point(at) => {
                 self.spill(ALL_FLAGS);
                 let a = self.c32(*at);
