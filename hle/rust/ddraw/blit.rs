@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use crate::api::{bytes, ld16, ld32, ld8, st16, st32, st8, vm};
+use rc_platform::parallel;
 
 /// A surface: its pixels in guest memory.
 #[derive(Clone, Copy, Default)]
@@ -187,9 +188,23 @@ impl Surface {
 
     /// The whole surface as `w * h` pixels of 0x00RRGGBB.
     pub fn convert(&self, palette: Option<&[u32; 256]>, out: &mut [u32]) {
+        /// Rows a core takes at a time: small modes are not worth waking the others for.
+        const BAND: usize = 270;
+        let bands: Vec<_> = out
+            .chunks_mut(BAND * self.w as usize)
+            .map(Mutex::new)
+            .collect();
+        parallel::run(bands.len(), &|i| {
+            let mut band = bands[i].lock().unwrap_or_else(PoisonError::into_inner);
+            self.convert_rows(palette, i * BAND, &mut band);
+        });
+    }
+
+    /// The rows from `first` on, as many as `out` holds.
+    fn convert_rows(&self, palette: Option<&[u32; 256]>, first: usize, out: &mut [u32]) {
         let width = self.w as usize;
         let green_has_six = self.masks[1] == 0x07e0;
-        for (y, row) in out.chunks_exact_mut(width).enumerate() {
+        for (y, row) in (first..).zip(out.chunks_exact_mut(width)) {
             let start = self.pixels + y as u32 * self.pitch;
             match (self.bpp, palette) {
                 // As `rgb`, in a form the compiler turns into vector instructions.
