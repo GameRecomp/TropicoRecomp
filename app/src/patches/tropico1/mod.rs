@@ -4,12 +4,14 @@
 mod art;
 mod artgen;
 mod fullscreen;
+mod ground;
 mod interface;
 mod lang;
 mod options;
 mod preview;
 mod resolution;
 mod scroll;
+mod sprite;
 mod textedit;
 mod vtext;
 
@@ -30,6 +32,8 @@ pub fn register() {
     scroll::register();
     fullscreen::register();
     interface::register();
+    ground::register();
+    sprite::register();
 }
 
 /// Once the game's data is in guest memory.

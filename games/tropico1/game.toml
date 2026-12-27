@@ -79,6 +79,9 @@ hooks = [
     0x00495190, # interface: another draws its box
     0x00439b50, # interface: the credits are drawn
     0x00439b30, # interface: what is behind the credits is drawn
+    0x00545120, # ground: a tile is drawn
+    0x00546e00, # ground: a triangle is drawn
+    0x00538ba0, # sprite: a sprite is drawn
 ]
 points = [
     0x00526444, # resolution: the world's painter has set how far beyond the screen it draws objects
