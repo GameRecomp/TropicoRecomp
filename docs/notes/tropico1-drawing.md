@@ -1,0 +1,53 @@
+# Tropico 1: drawing the ground and the sprites
+
+What `app/src/patches/tropico1/ground.rs` and `sprite.rs` do and why. Addresses are in `Tropico.EXE` (GOG 2.1.0.14).
+
+Tropico draws the island itself, pixel by pixel, into a 16-bit surface. At 1920 x 1080 three of its routines took most
+of a frame's time. They are written anew, to the same pixels, and entered in the place of the game's (`hooks` in
+`game.toml`).
+
+## The ground
+
+- `0x00545120` draws a tile, a four-sided piece with a corner at the top, left, right and bottom; `0x00546e00` a
+  triangle, of three corners in any order. Neither has arguments: corners, texture steps, clip rectangle and the screen
+  are globals, named at the top of `ground.rs`.
+- Along the left and right edge the place, the brightness and (one edge) the texture's coordinates go on by a step a row,
+  in 16.16 fixed point. In a row the coordinates' steps are globals; the brightness goes from one edge's to the other's.
+- `0x0051fb30` (the palette in `ecx`, one argument) gives the table from brightness and texel to a pixel.
+- With `[0x00616388]` set a piece is drawn only where a mask has a texel (the soft borders between kinds of ground); its
+  texels are then reached through a table of 16-bit places. With `[0x0061638c]` a triangle leaves out texel 0.
+- With `[0x00613c30]` set a triangle's rows go from right to left. The routine then turns the signs of the texture's steps
+  round in the globals and leaves them so.
+- The first row of a piece is not drawn, unless another corner is in it.
+
+## The sprites
+
+`0x00538ba0`: the sprite in `ecx`, the surface in `edx`, nine arguments (place, whether to clip, the rectangle, palette,
+colour). A sprite is rows of runs, each begun by a byte:
+
+| Byte | Run |
+|---|---|
+| `00` | The row ends |
+| `01`-`7f` | That many palette numbers |
+| `80`-`9f` | What is on the surface goes through one of four tables (bits 3 and 4); length in bits 0 to 2 |
+| `a0`-`af` | An opacity for each pixel, all in the one colour (shadows); length in bits 0 to 3 |
+| `b0`-`bf` | Pairs of a palette number and an opacity; length in bits 0 to 3 |
+| `c0`-`ff` | Transparent, length in bits 0 to 5; length 0 ends the sprite |
+
+A length of 0 in `80` to `bf` is in the next byte.
+A row starts with its length in bytes, in one byte, or two if the first has its highest bit.
+
+Two things look like slips of the routine and are kept, as they are seen on the screen:
+
+- Runs in one colour, where that is black (0): the colour is not worked out, and what was in the variables' places is
+  taken: the sprite's place, or the colour of the last pixel with its own opacity.
+- An opacity of 0 in such a run is as good as opaque.
+
+Only the format the runtime offers (5-6-5, no alpha) is done here; for others the game's routine is called.
+
+## How it was compared
+
+A temporary build ran the game's routine and ours for every call, from the same screen, and compared all rows the piece
+can reach: 1.7 million calls in a new game at 1920 x 1080, with scrolling, none different. Triangles with
+`[0x0061638c]` and sprites with `[0x00613080]` set did not come up. Pictures at each zoom and with the map turned
+are the same as those of 1.0.0.

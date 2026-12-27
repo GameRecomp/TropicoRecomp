@@ -175,7 +175,7 @@ fn sprite(c: &Cpu) {
             let (first, count) = visible(clip, x, y, n);
             let (mut from, mut to) = (data.wrapping_add(first as u32), place(first));
             for _ in 0..count {
-                // 0 is opaque.
+                // 0 is opaque: a slip of the routine, seen on the screen.
                 let a = i32::from(ld8(from));
                 let pixel = match (a, opacity) {
                     (0, 0) => plain,

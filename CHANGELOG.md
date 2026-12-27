@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Faster**, measured from 1.0.0 in a new game at 1920 x 1080, without a graphics card (its work was done by the
+  processor), in milliseconds a frame:
+
+  | | Linux x86-64 | Firefox |
+  |---|---|---|
+  | Tropico | 32.9 -> 19.9 | 55 -> 31 |
+  | Tropico 2 | 30.3 -> 20.5 | 57 -> 38 |
+  | Tropico 2, scrolling | 37.5 -> 15.7 | 133 -> 33 |
+
+  Tropico's ground and sprites are drawn by our own code, to the same pixels. Tropico 2's world stays on the graphics
+  card while the map scrolls, in fewer draw calls. Translated code computes fewer flags. Not measured on other systems, with
+  a real graphics card, or in a large late game. Games are translated again at their next start.
+
 ## 1.0.0 (2026-12-27)
 
 One program for both games, and Rust throughout.
