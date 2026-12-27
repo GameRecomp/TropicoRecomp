@@ -478,7 +478,8 @@ fn blit(d: &Dc, to: Area, s: Option<&Surface>, from: Area, rop: u32) {
     let g = d.clipped(Rect::new(to.x, to.y, to.x + to.w, to.y + to.h));
     // A copy as it is, pixel for pixel: whole rows at once. A program that draws its view in
     // memory and copies it to the window (the map editors) does little else.
-    let whole = to.w == from.w && to.h == from.h && !flip_x && !flip_y && d.target.bpp % 8 == 0;
+    let whole =
+        to.w == from.w && to.h == from.h && !flip_x && !flip_y && d.target.bpp.is_multiple_of(8);
     if let Some(s) = s.filter(|_| raw && whole) {
         let offset = (
             from.x - d.org_x - to.x + s.org_x,

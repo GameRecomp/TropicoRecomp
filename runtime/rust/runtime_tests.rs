@@ -27,7 +27,7 @@ fn allocations() {
     assert_eq!(vm::alloc(0x0040_0000, 0x1234, true), 0x0040_0000);
     assert_eq!(vm::alloc(0x0040_0000, 0x1000, false), 0); // taken
     let a = vm::alloc(0, 0x20000, false);
-    assert!(a >= 0x0070_0000 && a % 0x10000 == 0);
+    assert!(a >= 0x0070_0000 && a.is_multiple_of(0x10000));
     assert!(!vm::committed(a, 1));
     assert!(vm::commit(a + 0x1000, 0x2000));
     assert!(vm::committed(a + 0x1000, 0x2000));
@@ -43,7 +43,7 @@ fn allocations() {
 
     // The heap.
     let p = vm::heap_alloc(0, 10, true);
-    assert!(p % 8 == 0 && vm::heap_size(p) == Some(10));
+    assert!(p.is_multiple_of(8) && vm::heap_size(p) == Some(10));
     assert_eq!(mem::ld32(p), 0);
     let q = vm::heap_alloc(0, 10, false);
     assert_ne!(q, p);

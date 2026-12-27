@@ -60,6 +60,9 @@ struct Caret {
     y: i32,
 }
 
+/// Where a pointer position goes instead.
+type PointerMap = fn(i32, i32) -> (i32, i32);
+
 struct Input {
     queue: VecDeque<Msg>,
     mouse_x: i32,
@@ -75,7 +78,7 @@ struct Input {
     /// Input on our desktop waits here until the program reads its messages.
     raw: VecDeque<Event>,
     filter: Option<fn(&Event) -> bool>,
-    pointer_map: Option<fn(i32, i32) -> (i32, i32)>,
+    pointer_map: Option<PointerMap>,
     pump_hooks: Vec<unsafe extern "C" fn(*mut Cpu)>,
     last_source: i32,
     /// time, window, message and position of the last button press.
