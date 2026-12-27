@@ -28,12 +28,6 @@ pub struct Run {
 static GAME: OnceLock<&'static Game> = OnceLock::new();
 /// " <version> (<revision>, <language>)", for the window's title after the game's.
 static SUFFIX: OnceLock<String> = OnceLock::new();
-static LANGUAGE: OnceLock<Option<&'static str>> = OnceLock::new();
-
-/// The language of the running install, as it calls itself.
-pub fn language() -> Option<&'static str> {
-    LANGUAGE.get().copied().flatten()
-}
 
 /// The language of an install: GOG's `goggame-*.info` says it, else the variant ("gog-de").
 pub fn install_language(dir: &Path, variant: &str) -> Option<&'static str> {
@@ -139,7 +133,6 @@ pub fn run(run: Run) -> Result<i32, String> {
         .unwrap_or("en");
     rc_platform::ui::speak(code);
     let _ = GAME.set(game);
-    let _ = LANGUAGE.set(language);
     let version = env!("CARGO_PKG_VERSION");
     let hash = env!("RC_GIT_HASH");
     let _ = SUFFIX.set(match language {
