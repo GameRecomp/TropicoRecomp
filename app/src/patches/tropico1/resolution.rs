@@ -31,6 +31,7 @@ use rc_runtime::mem::{ld16, ld32, slice, st16, st32};
 use rc_runtime::process::PATCH_VARS;
 
 use super::lang::{self, Text};
+use super::later;
 use super::{
     ADD_WIDGET, APPLY_VIDEO, Next, SETTINGS, W_NUMBER, W_RECT, W_RECT_COPY, art, interface,
     keeping_cpu, ldf, next_or_original, original, vtext,
@@ -195,7 +196,7 @@ unsafe extern "C" fn painter(c: *mut Cpu) {
             st16(img - IMG_VIRT_H, vh as u16);
         }
     }
-    original(c, PAINTER);
+    later::painting(|| original(c, PAINTER));
 }
 
 /// The world's painter draws the objects of the map whose place is within the screen and a margin

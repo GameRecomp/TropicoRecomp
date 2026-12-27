@@ -2,7 +2,7 @@
 //! The island's ground, drawn by our own code: half of the time of a frame was spent in the two
 //! routines that do it.
 //!
-//! Both draw a piece of ground from the globals its corners are in: one a tile (a four-sided
+//! They draw a piece of ground from the globals its corners are in: one a tile (a four-sided
 //! piece: top, left, right and bottom corner), the other a triangle. Each row of pixels goes
 //! from a left edge to a right one; the texture's coordinates change by a fixed step per pixel,
 //! the brightness from one edge's to the other's. All numbers are 16.16 fixed point and rounded
@@ -14,8 +14,14 @@ use rc_runtime::dispatch::hook;
 use rc_runtime::imports::call_guest;
 use rc_runtime::mem::{self, ld8, ld32, st32};
 
+use super::later::{self, Piece};
+
 const DRAW_TILE: u32 = 0x0054_5120;
 const DRAW_TRIANGLE: u32 = 0x0054_6e00;
+/// The same for a piece whose corners are equally bright, or that is not to be shaded: all of it
+/// is as bright as the first corner.
+const DRAW_EVEN_TILE: u32 = 0x0054_4610;
+const DRAW_EVEN_TRIANGLE: u32 = 0x0054_6060;
 /// The table from a brightness (its high byte) and a texel to a pixel, for a palette (`ecx`).
 const LIGHT_TABLE: u32 = 0x0051_fb30;
 
@@ -49,6 +55,9 @@ const CLIPPED: u32 = 0x0061_3c28;
 const AS_CLIPPED: u32 = 0x0061_6340;
 /// A triangle's rows go from right to left.
 const BACKWARDS: u32 = 0x0061_3c30;
+/// The brightness of a tile's top corner, and of a triangle's three.
+const TILE_LIGHT: u32 = 0x0061_44a0;
+const TRIANGLE_LIGHTS: u32 = 0x0061_4084;
 
 fn int(a: u32) -> i32 {
     ld32(a) as i32
@@ -141,21 +150,62 @@ struct Painter {
     texels: Texels,
 }
 
+/// A piece of ground, with all that its drawing needs.
+pub struct Ground {
+    painter: Painter,
+    sides: Sides,
+    /// Its rows go from right to left.
+    backwards: bool,
+}
+
+// SAFETY: the painter's pointers are into the guest's memory; whoever draws a piece on another
+// thread sees to it that the memory stays (`later`).
+unsafe impl Send for Ground {}
+unsafe impl Sync for Ground {}
+
+impl Ground {
+    /// The first and the last row it may draw in.
+    pub fn rows(&self) -> [i32; 2] {
+        let (top, end) = (self.sides.top.y, self.sides.end);
+        match self.painter.clip {
+            Some([_, first, _, last]) => [top.max(first), end.min(last)],
+            None => [top, end],
+        }
+    }
+
+    /// The part of it in these rows, the last one inside.
+    pub fn draw(&self, rows: [i32; 2]) {
+        if self.backwards {
+            self.sides.draw::<true>(&self.painter, rows);
+        } else {
+            self.sides.draw::<false>(&self.painter, rows);
+        }
+    }
+
+    /// Draws it, now or later.
+    fn add(self) {
+        let surface = (self.painter.screen, self.painter.pitch.wrapping_mul(2));
+        later::add(surface, Piece::Ground(self));
+    }
+}
+
 fn host(a: u32) -> *mut u8 {
     // SAFETY: an address inside the guest's memory.
     unsafe { mem::base().add(a as usize) }
 }
 
 impl Painter {
+    /// `light`: the brightness that the corners' are counted from.
+    ///
     /// # Safety
     /// `c` is the running guest thread's CPU.
-    unsafe fn new(c: *mut Cpu, clipped: bool, texels: Texels) -> Painter {
+    unsafe fn new(c: *mut Cpu, clipped: bool, texels: Texels, light: i32) -> Painter {
         let kind = ld32(KIND);
         let variant = i32::from(ld8(ld32(VARIANT).wrapping_add(kind).wrapping_add(4)) as i8);
         let entry = ld32(kind + 0x1e).wrapping_add_signed(variant * 30 + 0x1a);
         let texture = ld32(ld32(entry).wrapping_add(9));
         (*c).r[ECX] = ld32(kind + 0x1a);
-        let light = call_guest(c, LIGHT_TABLE, &[0]);
+        let light = call_guest(c, LIGHT_TABLE, &[light as u32]);
         let mask = int(MASK);
         Painter {
             texture: host(texture),
@@ -274,7 +324,7 @@ struct Sides {
 impl Sides {
     /// `LEFT`: the rows go to the left. The edge at the right is a hair further in: a pixel on
     /// it belongs to the next piece.
-    fn draw<const LEFT: bool>(&self, painter: &Painter) {
+    fn draw<const LEFT: bool>(&self, painter: &Painter, [first_row, last_row]: [i32; 2]) {
         let first = |c| {
             let mut e = Edge::at(c);
             e.x = e.x.wrapping_sub(i32::from(LEFT));
@@ -297,7 +347,7 @@ impl Sides {
             y = y.wrapping_add(1);
         }
         loop {
-            if y >= self.end && y != top.y {
+            if y >= self.end && y != top.y || y > last_row {
                 return;
             }
             let corner = y == next;
@@ -323,7 +373,9 @@ impl Sides {
             } else if y != top.y {
                 b.advance(&db);
             }
-            painter.row::<LEFT>(y, &a, b.x, b.light);
+            if y >= first_row {
+                painter.row::<LEFT>(y, &a, b.x, b.light);
+            }
             y = y.wrapping_add(1);
         }
     }
@@ -333,15 +385,16 @@ impl Sides {
 ///
 /// # Safety
 /// `c` is the running guest thread's CPU, as the routine is entered.
-unsafe fn tile(c: *mut Cpu) {
+unsafe fn tile(c: *mut Cpu, even: bool) {
+    let light = if even { int(TILE_LIGHT) } else { 0 };
     let corner = |x, y, light, u, v| Corner {
         x: int(x),
         y: int(y),
-        light: int(light),
+        light: if even { 0 } else { int(light) },
         u: int(u),
         v: int(v),
     };
-    let top = corner(0x61_406c, 0x61_4074, 0x61_44a0, 0x61_4614, 0x61_45c4);
+    let top = corner(0x61_406c, 0x61_4074, TILE_LIGHT, 0x61_4614, 0x61_45c4);
     let left = corner(0x61_4070, 0x61_4050, 0x61_4464, 0x61_62a8, 0x61_45d0);
     // The coordinates follow the left edge: the right corner's do not count.
     let right = corner(0x61_4078, 0x61_4064, 0x61_44a8, 0x61_62a8, 0x61_45d0);
@@ -360,7 +413,7 @@ unsafe fn tile(c: *mut Cpu) {
     } else {
         Texels::Plain
     };
-    let painter = Painter::new(c, clipped, texels);
+    let painter = Painter::new(c, clipped, texels, light);
     let sides = Sides {
         top,
         a: [left, bottom],
@@ -368,18 +421,24 @@ unsafe fn tile(c: *mut Cpu) {
         end: bottom.y,
         again: true,
     };
-    sides.draw::<false>(&painter);
+    Ground {
+        painter,
+        sides,
+        backwards: false,
+    }
+    .add();
 }
 
 /// A triangle, whose corners' order says which is on which side.
 ///
 /// # Safety
 /// As [`tile`].
-unsafe fn triangle(c: *mut Cpu) {
+unsafe fn triangle(c: *mut Cpu, even: bool) {
+    let light = if even { int(TRIANGLE_LIGHTS) } else { 0 };
     let corners = [0, 4, 8].map(|i| Corner {
         x: int(0x61_4590 + i),
         y: int(0x61_459c + i),
-        light: int(0x61_4084 + i),
+        light: if even { 0 } else { int(TRIANGLE_LIGHTS + i) },
         u: int(0x61_6344 + i),
         v: int(0x61_3c10 + i),
     });
@@ -424,7 +483,7 @@ unsafe fn triangle(c: *mut Cpu) {
     } else {
         Texels::Plain
     };
-    let painter = Painter::new(c, clipped, texels);
+    let painter = Painter::new(c, clipped, texels, light);
     let sides = Sides {
         top,
         a: [a, b],
@@ -432,24 +491,27 @@ unsafe fn triangle(c: *mut Cpu) {
         end: a.y.max(b.y),
         again: false,
     };
-    if backwards {
-        sides.draw::<true>(&painter);
-    } else {
-        sides.draw::<false>(&painter);
+    Ground {
+        painter,
+        sides,
+        backwards,
     }
+    .add();
 }
 
-unsafe extern "C" fn draw_tile(c: *mut Cpu) {
-    tile(c);
+unsafe extern "C" fn draw_tile<const EVEN: bool>(c: *mut Cpu) {
+    tile(c, EVEN);
     ret(&mut *c, 0, 0);
 }
 
-unsafe extern "C" fn draw_triangle(c: *mut Cpu) {
-    triangle(c);
+unsafe extern "C" fn draw_triangle<const EVEN: bool>(c: *mut Cpu) {
+    triangle(c, EVEN);
     ret(&mut *c, 0, 0);
 }
 
 pub fn register() {
-    hook(DRAW_TILE, draw_tile);
-    hook(DRAW_TRIANGLE, draw_triangle);
+    hook(DRAW_TILE, draw_tile::<false>);
+    hook(DRAW_TRIANGLE, draw_triangle::<false>);
+    hook(DRAW_EVEN_TILE, draw_tile::<true>);
+    hook(DRAW_EVEN_TRIANGLE, draw_triangle::<true>);
 }

@@ -7,6 +7,7 @@ mod fullscreen;
 mod ground;
 mod interface;
 mod lang;
+mod later;
 mod options;
 mod preview;
 mod resolution;
@@ -34,6 +35,7 @@ pub fn register() {
     interface::register();
     ground::register();
     sprite::register();
+    later::register();
 }
 
 /// Once the game's data is in guest memory.

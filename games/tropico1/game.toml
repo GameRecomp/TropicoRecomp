@@ -82,6 +82,39 @@ hooks = [
     0x00545120, # ground: a tile is drawn
     0x00546e00, # ground: a triangle is drawn
     0x00538ba0, # sprite: a sprite is drawn
+    0x0054e74b, # later: memory is freed
+    0x004fed40, # later: pixels are read or written
+    0x004ffdd0, # later: pixels are read or written
+    0x00500120, # later: pixels are read or written
+    0x00510d70, # later: pixels are read or written
+    0x00522860, # later: pixels are read or written
+    0x005232e0, # later: pixels are read or written
+    0x00533ca0, # later: pixels are read or written
+    0x00534e80, # later: pixels are read or written
+    0x00535c60, # later: pixels are read or written
+    0x00536d10, # later: pixels are read or written
+    0x00537e70, # later: pixels are read or written
+    0x00539c10, # later: pixels are read or written
+    0x0053adb0, # later: pixels are read or written
+    0x0053bb20, # later: pixels are read or written
+    0x0053cba0, # later: pixels are read or written
+    0x0053dca0, # later: pixels are read or written
+    0x0053e9d0, # later: pixels are read or written
+    0x0053f9e0, # later: pixels are read or written
+    0x0053fbc0, # later: pixels are read or written
+    0x0053fd60, # later: pixels are read or written
+    0x0053fe80, # later: pixels are read or written
+    0x00540060, # later: pixels are read or written
+    0x00544350, # later: pixels are read or written
+    0x00544610, # ground: a tile of one brightness is drawn
+    0x00544c40, # later: pixels are read or written
+    0x00545b90, # later: pixels are read or written
+    0x00546060, # ground: a triangle of one brightness is drawn
+    0x005485a0, # later: pixels are read or written
+    0x00548e80, # later: pixels are read or written
+    0x00549720, # later: pixels are read or written
+    0x0054a610, # later: pixels are read or written
+    0x0054cee0, # later: pixels are read or written
 ]
 points = [
     0x00526444, # resolution: the world's painter has set how far beyond the screen it draws objects

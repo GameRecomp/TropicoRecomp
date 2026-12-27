@@ -2,7 +2,7 @@
 
 What `app/src/patches/tropico1/ground.rs` and `sprite.rs` do and why. Addresses are in `Tropico.EXE` (GOG 2.1.0.14).
 
-Tropico draws the island itself, pixel by pixel, into a 16-bit surface. At 1920 x 1080 three of its routines took most
+Tropico draws the island itself, pixel by pixel, into a 16-bit surface. At 1920 x 1080 a few of its routines took most
 of a frame's time. They are written anew, to the same pixels, and entered in the place of the game's (`hooks` in
 `game.toml`).
 
@@ -13,6 +13,8 @@ of a frame's time. They are written anew, to the same pixels, and entered in the
   are globals, named at the top of `ground.rs`.
 - Along the left and right edge the place, the brightness and (one edge) the texture's coordinates go on by a step a row,
   in 16.16 fixed point. In a row the coordinates' steps are globals; the brightness goes from one edge's to the other's.
+- `0x00544610` and `0x00546060` are the same two for a piece whose corners are equally bright, or that is not to be
+  shaded: the table is taken for the first corner's brightness, and nothing is worked out along the rows.
 - `0x0051fb30` (the palette in `ecx`, one argument) gives the table from brightness and texel to a pixel.
 - With `[0x00616388]` set a piece is drawn only where a mask has a texel (the soft borders between kinds of ground); its
   texels are then reached through a table of 16-bit places. With `[0x0061638c]` a triangle leaves out texel 0.
@@ -45,9 +47,33 @@ Two things look like slips of the routine and are kept, as they are seen on the 
 
 Only the format the runtime offers (5-6-5, no alpha) is done here; for others the game's routine is called.
 
+## On all cores
+
+`later.rs`. `0x00526220` paints a view of the world: the ground, tile by tile, and what stands on it, then the grid and the
+marks over it. While it runs, the pieces of ground and the sprites are only noted down, each with all it needs (corners,
+clip rectangle, places of texture and palette). They are then drawn in bands of 32 rows, on all cores; each band draws
+its part of the pieces in their order, so that every pixel comes out as from one after the other.
+
+What is noted has to be drawn before anybody else touches the pixels, or a texture goes. So these routines have it
+drawn first:
+
+- All others that the painter can reach and that store pixels or read them: sprites scaled or mirrored, the other kinds
+  of ground, the filling of the view, the grid. They were found by going through all the calls from the painter.
+- `0x0054e74b`, through which all memory is freed.
+
+With `[0x00616448]` set the painter looks for what is under the mouse, and reads a pixel after each piece: nothing is noted
+then. Nor is it in a browser, where there is one core.
+
+Each time costs the waking of the other cores, so it matters how often it happens: while the two routines for equally
+bright pieces were still the game's, a view was drawn in 30 parts, and little was gained. Now it is two or three.
+
 ## How it was compared
 
 A temporary build ran the game's routine and ours for every call, from the same screen, and compared all rows the piece
 can reach: 1.7 million calls in a new game at 1920 x 1080, with scrolling, none different. Triangles with
 `[0x0061638c]` and sprites with `[0x00613080]` set did not come up. Pictures at each zoom and with the map turned
 are the same as those of 1.0.0.
+
+For the bands, a temporary build noted a checksum of the surface after each painting, once with every piece drawn at
+once and by the game's own two routines for equally bright pieces, once as it is now: 14,810 paintings in four runs (new
+game, scrolling, all zooms, highest speed, map turned), none different.

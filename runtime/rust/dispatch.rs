@@ -20,7 +20,7 @@ pub struct FnEntry {
 }
 
 const TABLES: usize = 16;
-const HOOKS: usize = 32;
+const HOOKS: usize = 96;
 /// Every build's points are registered, whichever program runs.
 const POINTS: usize = 4096;
 
