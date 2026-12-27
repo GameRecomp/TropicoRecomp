@@ -6,10 +6,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
 rc-ir.workspace = true
-rc-pe.workspace = true
 rc-discover.workspace = true
 iced-x86 = { workspace = true, features = ["intel"] }
 

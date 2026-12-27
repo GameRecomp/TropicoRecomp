@@ -1,865 +1,474 @@
 // SPDX-License-Identifier: MIT
-//! `recomp`: the command-line front end of the recompiler.
+//! `recomp`: the Tropico recompiler command line.
+//!
+//! Commands: `identify`, `info`, `list`, `extract`, `discover`, `codediff`, `lift`, `appimage`.
+//! The games themselves are played with `tropico` (app/).
 
-use std::collections::BTreeSet;
+mod discover;
+mod lift;
+mod media;
+mod native;
+
+use rc_manifest::{Catalog, Hit};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use rc_manifest::Manifest;
-use rc_pe::{Image, PeFile, dir, undecorate};
+const USAGE: &str = "\
+recomp - static recompiler for the Tropico games
 
-mod report;
+USAGE:
+    recomp identify [--games DIR] PATH...   match files (installers, binaries) by SHA-256
+    recomp info [--games DIR] [--imports] FILE
+                                            show PE facts and manifest matches for one file
+    recomp list MEDIA                       list the files of an installer or zip
+    recomp extract [--games DIR] [--dest DIR] [--force] MEDIA
+                                            unpack MEDIA (default: orig/<game>/<variant>/) and
+                                            verify the binaries against the manifest
+    recomp extract [--games DIR] [--force] --game ID FOLDER
+                                            unpack game ID from the first of its variants
+                                            whose medium is in FOLDER (what the build does
+                                            for a game that has no folder in orig/ yet)
+    recomp discover [--games DIR] [--out DIR] [--base ADDR] [--no-write] [--no-relocs]
+                    [--verbose] FILE...     find the code of an executable or DLL, print the
+                                            coverage report and write the code map (default:
+                                            generated/<game>/<binary>-<variant>/codemap.json).
+                                            --no-relocs ignores a DLL's relocations, to check
+                                            the heuristics against them
+    recomp codediff [--games DIR] [--verbose] FILE_A FILE_B
+                                            compare two builds function by function
+    recomp lift [--games DIR] [--out DIR] [--native TARGETS] FILE_OR_FOLDER...
+                                            compile the lifted programs to native code, as
+                                            `tropico` does for this machine (TARGETS: host,
+                                            x86_64-sysv, x86_64-windows, arm64-linux,
+                                            arm64-apple, wasm; default: host) into
+                                            generated/<game>/native/
+    recomp help | --help
+    recomp version | --version
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "recomp",
-    version = rc_convert::VERSION,
-    about = "Static recompiler for 32-bit Windows games"
-)]
-struct Cli {
-    #[command(subcommand)]
-    cmd: Cmd,
-}
-
-#[derive(Subcommand, Debug)]
-enum Cmd {
-    /// Show what an executable is: headers, sections, imports, relocations.
-    Info {
-        exe: PathBuf,
-        /// Print JSON instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Check an installed game directory against a game manifest.
-    Ingest {
-        /// The installed game, e.g. orig/t1/app.
-        game_dir: PathBuf,
-        #[command(flatten)]
-        game: GameArg,
-    },
-    /// Find the code: functions, jump tables, coverage. Writes codemap.json.
-    Discover {
-        game_dir: PathBuf,
-        #[command(flatten)]
-        game: GameArg,
-        /// Output directory (default: generated/<id> in the repository).
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Print the decoded instructions at ADDR (hex), COUNT of them, to
-        /// the terminal: `--show 0x401000:20`.
-        #[arg(long, value_name = "ADDR:COUNT")]
-        show: Vec<String>,
-    },
-    /// Discover and lift the whole executable to C. Writes generated/<id>/c.
-    Lift {
-        game_dir: PathBuf,
-        #[command(flatten)]
-        game: GameArg,
-        /// Output directory (default: generated/<id>/c in the repository).
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Put each guest instruction as a comment above its C.
-        #[arg(long)]
-        comments: bool,
-        /// Compile to native code instead of C, for these targets
-        /// (comma-separated: host, x86_64-sysv, x86_64-windows, arm64-apple,
-        /// arm64-linux; or wasm32, a WebAssembly module for the web shell).
-        /// Writes generated/<id>/native/code-<target>.bin (code-wasm32.wasm).
-        #[arg(long, value_delimiter = ',')]
-        native: Vec<String>,
-    },
-    /// Turn a GOG installer into a build for a system: the shell template
-    /// (from CI, or `recomp template`) with the game's code compiled to
-    /// native code and its files, as a zip. What the converter page does.
-    ///
-    /// `--system` takes the template for the game the installer is from a
-    /// templates folder (the one beside `recomp` in a converter download);
-    /// `--template` names one.
-    Convert {
-        installer: PathBuf,
-        /// The system to build for: windows, linux, macos or android.
-        #[arg(
-            long,
-            required_unless_present = "template",
-            conflicts_with = "template"
-        )]
-        system: Option<String>,
-        /// Where `--system` looks for templates (<Game>-<system>.zip);
-        /// by default the templates folder beside `recomp`.
-        #[arg(long, requires = "system")]
-        templates: Option<PathBuf>,
-        /// The shell template zip for the system.
-        #[arg(long)]
-        template: Option<PathBuf>,
-        /// The zip (or, for Android, the APK) to write; with `--system`, by
-        /// default <Game>-<system>.zip (.apk) in the working directory.
-        #[arg(short, long, required_unless_present = "system")]
-        out: Option<PathBuf>,
-        /// For Android: sign with this key (32 bytes, made if missing)
-        /// instead of the converter's built-in one.
-        #[arg(long)]
-        apk_key: Option<PathBuf>,
-    },
-    /// Check an APK's v2 signature, as Android does on installing it.
-    VerifyApk { apk: PathBuf },
-    /// Make a shell template zip for a system (windows, linux, macos) from
-    /// a built shell (for Linux, an AppImage).
-    Template {
-        #[arg(long)]
-        system: String,
-        #[arg(long)]
-        shell: PathBuf,
-        #[arg(short, long)]
-        out: PathBuf,
-        /// The program's version, <VERSION>+<revision> (tools/version).
-        #[arg(long, default_value = "")]
-        version: String,
-        /// The macOS bundle's icon (.icns, tools/make-icons).
-        #[arg(long)]
-        icon: Option<PathBuf>,
-        /// The game whose program the shell is (its names): tropico1 or
-        /// tropico2.
-        #[arg(long, default_value = "tropico1")]
-        game: String,
-    },
-    /// Extract a GOG installer (setup_*.exe, Inno Setup) into a directory:
-    /// the game lands in <out>/app.
-    Unpack {
-        installer: PathBuf,
-        /// Output directory, e.g. orig/t1.
-        out: Option<PathBuf>,
-        /// List the files instead of extracting them.
-        #[arg(long)]
-        list: bool,
-        /// Only files under this directory of the output (e.g. `app`).
-        #[arg(long)]
-        only: Option<PathBuf>,
-    },
-}
-
-#[derive(clap::Args, Debug)]
-struct GameArg {
-    /// Game id: games/<id>/game.toml in the repository.
-    #[arg(long)]
-    game: Option<String>,
-    /// Path to a game.toml, instead of --game.
-    #[arg(long, conflicts_with = "game")]
-    manifest: Option<PathBuf>,
-}
+The manifests are read from --games DIR, $RC_GAMES_DIR, or the nearest games/ directory.";
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let r = match cli.cmd {
-        Cmd::Info { exe, json } => info(&exe, json),
-        Cmd::Ingest { game_dir, game } => ingest(&game_dir, &game).map(|_| ()),
-        Cmd::Discover {
-            game_dir,
-            game,
-            out,
-            show,
-        } => discover(&game_dir, &game, out.as_deref(), &show),
-        Cmd::Lift {
-            game_dir,
-            game,
-            out,
-            comments,
-            native,
-        } => lift(&game_dir, &game, out.as_deref(), comments, &native),
-        Cmd::Convert {
-            installer,
-            system,
-            templates,
-            template,
-            out,
-            apk_key,
-        } => {
-            let pick = match (template, system) {
-                (Some(t), _) => Pick::Template(t),
-                (None, Some(s)) => Pick::System(s, templates),
-                (None, None) => unreachable!("clap requires one"),
-            };
-            convert(&installer, pick, out.as_deref(), apk_key.as_deref())
-        }
-        Cmd::VerifyApk { apk } => fs::File::open(&apk)
-            .map_err(|e| format!("{}: {e}", apk.display()))
-            .and_then(|mut f| rc_convert::apk::verify(&mut f))
-            .map(|()| eprintln!("{}: the v2 signature verifies", apk.display())),
-        Cmd::Template {
-            system,
-            shell,
-            out,
-            version,
-            icon,
-            game,
-        } => {
-            let icns = match icon {
-                Some(p) => read(&p).map(Some),
-                None => Ok(None),
-            };
-            read(&shell).and_then(|b| {
-                let icns = icns?;
-                let info = rc_convert::TemplateInfo {
-                    version: &version,
-                    icns: icns.as_deref(),
-                    game: &game,
-                };
-                let z = rc_convert::make_template(&system, &b, &info)?;
-                fs::write(&out, z).map_err(|e| format!("{}: {e}", out.display()))
-            })
-        }
-        Cmd::Unpack {
-            installer,
-            out,
-            list,
-            only,
-        } => unpack(&installer, out.as_deref(), list, only.as_deref()),
-    };
-    match r {
-        Ok(()) => ExitCode::SUCCESS,
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(code) => code,
         Err(e) => {
-            eprintln!("recomp: {e}");
-            ExitCode::FAILURE
+            eprintln!("error: {e}");
+            ExitCode::from(2)
         }
     }
 }
 
-type Result<T> = std::result::Result<T, String>;
-
-/// The APK signing key in `path`, made from random bytes if missing.
-fn apk_key(path: &Path) -> Result<rc_convert::apk::ApkKey> {
-    if !path.exists() {
-        let mut k = [0u8; 32];
-        getrandom::fill(&mut k).map_err(|e| format!("no random numbers: {e}"))?;
-        fs::write(path, k).map_err(|e| format!("{}: {e}", path.display()))?;
-        eprintln!("made a new APK signing key in {}", path.display());
-    }
-    rc_convert::apk::ApkKey::from_bytes(&read(path)?)
+struct Opts {
+    games: PathBuf,
+    imports: bool,
+    dest: Option<PathBuf>,
+    game: Option<String>,
+    force: bool,
+    out: Option<PathBuf>,
+    base: Option<u32>,
+    write: bool,
+    verbose: bool,
+    no_relocs: bool,
+    native: Vec<String>,
+    paths: Vec<PathBuf>,
 }
 
-/// The systems a converter makes builds for.
-const SYSTEMS: [&str; 4] = ["windows", "linux", "macos", "android"];
-
-/// How `convert` finds its shell template.
-enum Pick {
-    /// This file.
-    Template(PathBuf),
-    /// The game's template for this system, in this folder (by default the
-    /// templates folder beside the program).
-    System(String, Option<PathBuf>),
+fn parse_u32(s: &str) -> Result<u32, String> {
+    let r = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16),
+        None => s.parse(),
+    };
+    r.map_err(|_| format!("bad address {s:?}"))
 }
 
-/// The templates folder beside the running program.
-fn templates_beside_program() -> Result<PathBuf> {
-    let exe = std::env::current_exe().map_err(|e| format!("where recomp is: {e}"))?;
-    let exe = exe.canonicalize().unwrap_or(exe);
-    Ok(exe
-        .parent()
-        .ok_or("where recomp is: no folder")?
-        .join("templates"))
-}
-
-fn convert(installer: &Path, pick: Pick, out: Option<&Path>, key: Option<&Path>) -> Result<()> {
-    use std::io::Write as _;
-    let t0 = std::time::Instant::now();
-    if let Pick::System(s, _) = &pick
-        && !SYSTEMS.contains(&s.as_str())
-    {
-        return Err(format!("unknown system {s}: one of {}", SYSTEMS.join(", ")));
-    }
-    let mut input =
-        fs::File::open(installer).map_err(|e| format!("{}: {e}", installer.display()))?;
-    let inst = rc_inno::Installer::from_reader(&mut input)
-        .map_err(|e| format!("{}: {e}", installer.display()))?;
-    let id = rc_convert::identify(&inst, &mut input)?;
-    eprintln!(
-        "{} ({}): {} files, {:.0} MiB",
-        id.manifest.game.title,
-        id.manifest.game.release,
-        id.plan.files(),
-        id.game_bytes as f64 / (1u64 << 20) as f64
-    );
-    let stem = rc_convert::names(&id.manifest.game.id).stem;
-    let (template, default_out) = match pick {
-        Pick::Template(t) => (t, None),
-        Pick::System(system, dir) => {
-            let dir = match dir {
-                Some(d) => d,
-                None => templates_beside_program()?,
-            };
-            let t = dir.join(format!("{stem}-{system}.zip"));
-            if !t.is_file() {
-                return Err(format!(
-                    "no template for {} on {system}: {} is missing",
-                    id.manifest.game.title,
-                    t.display()
-                ));
+fn parse_opts(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        games: rc_manifest::default_games_dir(),
+        imports: false,
+        dest: None,
+        game: None,
+        force: false,
+        out: None,
+        base: None,
+        write: true,
+        verbose: false,
+        no_relocs: false,
+        native: Vec::new(),
+        paths: Vec::new(),
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--games" => o.games = it.next().ok_or("--games needs a directory")?.into(),
+            "--imports" => o.imports = true,
+            "--dest" => o.dest = Some(it.next().ok_or("--dest needs a directory")?.into()),
+            "--game" => o.game = Some(it.next().ok_or("--game needs a game id")?.clone()),
+            "--force" => o.force = true,
+            "--out" | "-o" => o.out = Some(it.next().ok_or("--out needs a directory")?.into()),
+            "--base" => o.base = Some(parse_u32(it.next().ok_or("--base needs an address")?)?),
+            "--no-write" => o.write = false,
+            "--no-relocs" => o.no_relocs = true,
+            "--verbose" | "-v" => o.verbose = true,
+            "--native" => {
+                let t = it
+                    .next()
+                    .ok_or("--native needs targets (host, x86_64-sysv, ...)")?;
+                o.native = t.split(',').map(str::to_string).collect();
             }
-            let ext = if system == "android" { "apk" } else { "zip" };
-            (t, Some(PathBuf::from(format!("{stem}-{system}.{ext}"))))
+            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
+            p => o.paths.push(p.into()),
         }
-    };
-    let out = match (out, &default_out) {
-        (Some(o), _) => o,
-        (None, Some(o)) => o.as_path(),
-        (None, None) => unreachable!("clap requires --out with --template"),
-    };
-    let tbytes = read(&template)?;
-    let tpl = rc_convert::template(&tbytes)?;
-    let key = match (tpl.apk, key) {
-        (true, Some(k)) => Some(apk_key(k)?),
-        (true, None) => Some(rc_convert::apk::ApkKey::builtin()),
-        (false, _) => None,
-    };
-    let lifted = rc_convert::lift(&id)?;
-    eprintln!(
-        "lifted {} functions ({:.1} s)",
-        lifted.functions.len(),
-        t0.elapsed().as_secs_f64()
-    );
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let mut blobs = Vec::new();
-    for &t in &tpl.targets {
-        let blob = rc_convert::compile(t, &lifted, threads, &|_| {})?;
-        eprintln!(
-            "compiled for {} ({:.1} s)",
-            t.name(),
-            t0.elapsed().as_secs_f64()
-        );
-        blobs.push((t, blob));
     }
-    let file = fs::File::create(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let total = id.game_bytes.max(1);
-    let mut done = 0u64;
-    let mut shown = 0;
-    let w = rc_convert::package(
-        std::io::BufWriter::with_capacity(1 << 20, file),
-        &tpl,
-        &blobs,
-        &inst,
-        &mut input,
-        &id,
-        key.as_ref(),
-        &mut |n| {
-            done += n;
-            let pct = (done * 100 / total) as u32;
-            if pct != shown {
-                shown = pct;
-                eprint!("\rpackaging {pct}%");
-            }
-        },
-    )?;
-    w.into_inner()
-        .map_err(|e| e.to_string())?
-        .flush()
-        .map_err(|e| e.to_string())?;
-    eprintln!(
-        "\rwrote {} ({:.0} MiB) in {:.1} s",
-        out.display(),
-        fs::metadata(out).map(|m| m.len()).unwrap_or(0) as f64 / (1u64 << 20) as f64,
-        t0.elapsed().as_secs_f64()
-    );
-    Ok(())
+    Ok(o)
 }
 
-fn unpack(installer: &Path, out: Option<&Path>, list: bool, only: Option<&Path>) -> Result<()> {
-    let at = |e: rc_inno::Error| format!("{}: {e}", installer.display());
-    let inst = rc_inno::Installer::open(installer).map_err(at)?;
-    let s = &inst.setup;
-    let mut plan = rc_inno::plan(s).map_err(at)?;
-    if let Some(prefix) = only {
-        plan.retain_under(prefix);
+fn run(args: &[String]) -> Result<ExitCode, String> {
+    let Some((cmd, rest)) = args.split_first() else {
+        println!("{USAGE}");
+        return Ok(ExitCode::from(2));
+    };
+    match cmd.as_str() {
+        "identify" => identify(parse_opts(rest)?),
+        "info" => info(parse_opts(rest)?),
+        "list" => {
+            let o = parse_opts(rest)?;
+            media::list(&o.paths)
+        }
+        "extract" => {
+            let o = parse_opts(rest)?;
+            match &o.game {
+                Some(id) => media::extract_game(&o.games, id, o.force, &o.paths),
+                None => media::extract(&o.games, o.dest.as_deref(), o.force, &o.paths),
+            }
+        }
+        "discover" => {
+            let o = parse_opts(rest)?;
+            discover::discover(
+                &discover::DiscoverOpts {
+                    games: &o.games,
+                    out: o.out.as_deref(),
+                    base: o.base,
+                    write: o.write,
+                    verbose: o.verbose,
+                    no_relocs: o.no_relocs,
+                },
+                &o.paths,
+            )
+        }
+        "appimage" => appimage(rest),
+        "lift" => {
+            let mut o = parse_opts(rest)?;
+            if o.native.is_empty() {
+                o.native = vec!["host".into()];
+            }
+            native::lift_native(&o.games, &o.paths, &o.native, o.out.as_deref())
+        }
+        "codediff" => {
+            let o = parse_opts(rest)?;
+            discover::codediff(&o.games, o.verbose, &o.paths)
+        }
+        "help" | "--help" | "-h" => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        "version" | "--version" | "-V" => {
+            println!("recomp {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        other => Err(format!("unknown command {other:?} (try `recomp help`)")),
     }
-    let total: u64 = plan
-        .targets
-        .iter()
-        .map(|(&l, p)| s.locations[l as usize].size * p.len() as u64)
-        .sum();
-    eprintln!(
-        "{} {} ({}): {} files, {:.1} MiB",
-        s.app_name,
-        s.app_version,
-        s.version,
-        plan.files(),
-        total as f64 / (1u64 << 20) as f64
-    );
-    if list {
-        let mut all: Vec<(&PathBuf, u64)> = plan
-            .targets
-            .iter()
-            .flat_map(|(&l, ps)| ps.iter().map(move |p| (p, l)))
-            .map(|(p, l)| (p, s.locations[l as usize].size))
+}
+
+fn load_catalog(games: &Path) -> Result<Catalog, String> {
+    let ms = rc_manifest::load_dir(games).map_err(|e| e.to_string())?;
+    Ok(Catalog::new(&ms))
+}
+
+/// Recursively collect regular files, sorted, without following symlinks.
+fn walk(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if meta.is_file() {
+        out.push(path.to_owned());
+    } else if meta.is_dir() {
+        let mut entries: Vec<_> = fs::read_dir(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
             .collect();
-        all.sort();
-        for (p, size) in all {
-            println!("{size:>12}  {}", p.display());
+        entries.sort();
+        for e in entries {
+            walk(&e, out)?;
         }
-        for d in &plan.dirs {
-            println!("{:>12}  {}/", "", d.display());
-        }
-        return Ok(());
     }
-    let out = out.ok_or("unpack: give an output directory, or --list")?;
-    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let mut n = 0usize;
-    let files = plan.files();
-    let done = inst
-        .extract(installer, &plan, out, &mut |_, _| {
-            n += 1;
-            if n.is_multiple_of(50) || n == files {
-                eprint!("\r{n}/{files} files");
-            }
-        })
-        .map_err(at)?;
-    eprintln!(
-        "\rextracted {} files, {:.1} MiB, every one matching its SHA-1, into {}",
-        done.files,
-        done.bytes as f64 / (1u64 << 20) as f64,
-        out.display()
-    );
     Ok(())
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+fn has_ext(p: &Path, exts: &[&str]) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// The repository root: the nearest ancestor of the working directory that
-/// holds `games/`.
-fn repo_root() -> Result<PathBuf> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    cwd.ancestors()
-        .find(|p| p.join("games").is_dir() && p.join("recomp").is_dir())
-        .map(Path::to_path_buf)
-        .ok_or_else(|| "not inside the repository (no games/ directory found)".into())
+/// Store and installer extras that differ per release and are never used by the games
+/// (GOG Galaxy glue, GOG's Ogg/Vorbis CD-audio wrapper dependencies, uninstallers).
+/// They are skipped instead of being reported as unknown. Prefixes, lower case.
+const IGNORED_PREFIXES: &[&str] = &[
+    "goggame-",
+    "gameuxinstallhelper",
+    "webcache.zip",
+    "libogg-",
+    "libvorbis",
+    "unins",
+];
+
+fn is_ignored_extra(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|n| IGNORED_PREFIXES.iter().any(|pre| n.starts_with(pre)))
 }
 
-fn load_manifest(arg: &GameArg) -> Result<Manifest> {
-    let path = match (&arg.game, &arg.manifest) {
-        (_, Some(p)) => p.clone(),
-        (Some(id), None) => repo_root()?.join("games").join(id).join("game.toml"),
-        (None, None) => return Err("give --game <id> or --manifest <file>".into()),
-    };
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Manifest::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))
-}
+fn identify(o: Opts) -> Result<ExitCode, String> {
+    if o.paths.is_empty() {
+        return Err("identify needs at least one PATH".into());
+    }
+    let cat = load_catalog(&o.games)?;
+    let mut files = Vec::new();
+    for p in &o.paths {
+        walk(p, &mut files)?;
+    }
 
-/// Find `rel` under `root` the way Windows would: ignoring case.
-fn find_ci(root: &Path, rel: &str) -> Option<PathBuf> {
-    let mut cur = root.to_path_buf();
-    for part in rel
-        .split(['/', '\\'])
-        .filter(|p| !p.is_empty() && *p != ".")
-    {
-        let exact = cur.join(part);
-        if exact.exists() {
-            cur = exact;
+    let mut matched = 0usize;
+    let mut unknown = 0usize;
+    // game -> variant -> what was found for it
+    let mut found: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    for f in &files {
+        let size = fs::metadata(f)
+            .map_err(|e| format!("{}: {e}", f.display()))?
+            .len();
+        let candidate = has_ext(f, &["exe", "dll", "asi", "zip"]);
+        if !cat.is_known_size(size) && !candidate {
             continue;
         }
-        let want = part.to_ascii_lowercase();
-        let found = fs::read_dir(&cur)
-            .ok()?
-            .flatten()
-            .find(|e| e.file_name().to_string_lossy().to_ascii_lowercase() == want)?;
-        cur = found.path();
-    }
-    Some(cur)
-}
-
-/// Every file under `root`, as paths relative to it with `/`.
-fn list_files(root: &Path) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if let Ok(rel) = p.strip_prefix(root) {
-                out.insert(rel.to_string_lossy().replace('\\', "/"));
+        let hash = rc_manifest::sha256_file(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let hits = cat.lookup(&hash);
+        if hits.is_empty() {
+            if candidate && !is_ignored_extra(f) {
+                unknown += 1;
+                println!("unknown  {}  {}", &hash[..16], f.display());
+            }
+            continue;
+        }
+        matched += 1;
+        for h in hits {
+            println!("match    {h}  {}", f.display());
+            match h {
+                Hit::Media { game, variant, .. } => found
+                    .entry(game.clone())
+                    .or_default()
+                    .entry(variant.clone())
+                    .or_default()
+                    .push("installer/media".into()),
+                Hit::Binary {
+                    game,
+                    variants,
+                    name,
+                    role,
+                    ..
+                } => {
+                    for v in variants {
+                        found
+                            .entry(game.clone())
+                            .or_default()
+                            .entry(v.clone())
+                            .or_default()
+                            .push(format!("{name} ({role})"));
+                    }
+                }
             }
         }
     }
-    out
-}
 
-/// Verify the game directory; return the manifest and the executable bytes.
-fn ingest(game_dir: &Path, arg: &GameArg) -> Result<(Manifest, Vec<u8>)> {
-    let m = load_manifest(arg)?;
-    if !game_dir.is_dir() {
-        return Err(format!("{}: not a directory", game_dir.display()));
-    }
-    let exe_path = find_ci(game_dir, &m.game.exe)
-        .ok_or_else(|| format!("{} not found in {}", m.game.exe, game_dir.display()))?;
-    let exe = read(&exe_path)?;
-    m.check_exe(&exe).map_err(|e| {
-        format!(
-            "{} is not the {} {} executable: {e}",
-            m.game.exe, m.game.title, m.game.release
-        )
-    })?;
-    let missing = m.missing_files(&list_files(game_dir));
-    if !missing.is_empty() {
-        return Err(format!("missing files: {}", missing.join(", ")));
-    }
-    eprintln!(
-        "{} ({}): {} matches, {} required files present",
-        m.game.title,
-        m.game.release,
-        m.game.exe,
-        m.ingest.required.len()
-    );
-    Ok((m, exe))
-}
-
-fn info(exe: &Path, json: bool) -> Result<()> {
-    let data = read(exe)?;
-    let pe = PeFile::parse(&data).map_err(|e| format!("{}: {e}", exe.display()))?;
-    if json {
-        let s = serde_json::to_string_pretty(&pe).map_err(|e| e.to_string())?;
-        println!("{s}");
-        return Ok(());
-    }
-    println!("SHA-256       {}", rc_manifest::sha256_hex(&data));
-    println!("size          {} bytes", data.len());
-    println!("timestamp     {:#010x}", pe.timestamp);
+    println!();
     println!(
-        "linker        {}.{}",
+        "{} files scanned, {matched} recognised, {unknown} unknown executables",
+        files.len()
+    );
+    for (game, variants) in &found {
+        for (variant, what) in variants {
+            println!("  {game}/{variant}: {}", what.join(", "));
+        }
+    }
+    Ok(if matched > 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+/// Days since 1970-01-01 → (year, month, day), proleptic Gregorian (H. Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
+fn fmt_timestamp(t: u32) -> String {
+    let secs = i64::from(t);
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
+fn info(o: Opts) -> Result<ExitCode, String> {
+    let [file] = o.paths.as_slice() else {
+        return Err("info needs exactly one FILE".into());
+    };
+    let data = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let hash = rc_manifest::sha256_hex(&data);
+    println!("file        {}", file.display());
+    println!("size        {}", data.len());
+    println!("sha256      {hash}");
+    match load_catalog(&o.games) {
+        Ok(cat) => {
+            let hits = cat.lookup(&hash);
+            if hits.is_empty() {
+                println!("manifest    not listed (unsupported build)");
+            }
+            for h in hits {
+                println!("manifest    {h}");
+            }
+        }
+        Err(e) => println!("manifest    unavailable: {e}"),
+    }
+
+    let pe = match rc_pe::parse(&data) {
+        Ok(pe) => pe,
+        Err(e) => {
+            println!("pe          not a PE32 image: {e}");
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
+    println!("timestamp   {}", fmt_timestamp(pe.timestamp));
+    println!(
+        "linker      {}.{:02}",
         pe.linker_version.0, pe.linker_version.1
     );
     println!(
-        "image base    {:#010x}, size {:#x}",
-        pe.image_base, pe.size_of_image
+        "kind        {}, subsystem {}",
+        if pe.is_dll() { "dll" } else { "exe" },
+        pe.subsystem
     );
-    println!("entry point   {:#010x}", pe.image_base + pe.entry_rva);
-    println!("subsystem     {}", pe.subsystem);
-    println!("\nsections");
+    println!("image base  {:#010x}", pe.image_base);
+    println!("entry       {:#010x}", pe.entry_va());
+    println!(
+        "relocations {}",
+        if pe.relocs_stripped() {
+            "none (fixed base)"
+        } else {
+            "present"
+        }
+    );
+    match &pe.rich {
+        Some(r) => {
+            let ids: Vec<_> = r
+                .iter()
+                .map(|e| format!("{}.{}x{}", e.product, e.build, e.count))
+                .collect();
+            println!("rich        {}", ids.join(" "));
+        }
+        None => println!("rich        none"),
+    }
+    println!("sections");
     for s in &pe.sections {
         println!(
-            "  {:<8} {:#010x}  virtual {:#9x}  raw {:#9x}  {}",
+            "  {:8} va {:#010x} vsize {:#08x} raw {:#08x}{}",
             s.name,
-            pe.image_base + s.rva,
+            pe.image_base.wrapping_add(s.virtual_address),
             s.virtual_size,
             s.raw_size,
-            report::section_flags(s.flags)
+            if s.is_executable() { "  code" } else { "" }
         );
     }
-    println!("\ndata directories");
-    for (i, name) in [
-        (dir::EXPORT, "export"),
-        (dir::IMPORT, "import"),
-        (dir::RESOURCE, "resource"),
-        (dir::EXCEPTION, "exception"),
-        (dir::BASERELOC, "base relocation"),
-        (dir::DEBUG, "debug"),
-        (dir::TLS, "TLS"),
-        (dir::LOAD_CONFIG, "load config"),
-        (dir::IAT, "import address table"),
-        (dir::DELAY_IMPORT, "delay import"),
-    ] {
-        let d = pe.dir(i);
-        if d.rva != 0 {
-            println!(
-                "  {name:<22} {:#010x}  {:#x} bytes",
-                pe.image_base + d.rva,
-                d.size
-            );
-        }
-    }
-    println!("\nimports");
-    for dll in &pe.imports {
-        let sized = dll
-            .entries
-            .iter()
-            .filter(|e| {
-                e.name
-                    .as_deref()
-                    .is_some_and(|n| undecorate(n).arg_bytes.is_some())
-            })
-            .count();
-        println!(
-            "  {:<14} {:>4} functions ({} with argument sizes in their names)",
-            dll.name,
-            dll.entries.len(),
-            sized
-        );
-    }
-    let total: usize = pe.imports.iter().map(|d| d.entries.len()).sum();
-    println!("  total          {total:>4}");
-    let image = Image::new(&pe);
-    report::relocs(&pe, &image);
-    Ok(())
-}
-
-/// Ingest, parse and discover.
-fn analyse(
-    game_dir: &Path,
-    arg: &GameArg,
-) -> Result<(Manifest, PeFile, Image, rc_discover::CodeMap)> {
-    let (m, exe) = ingest(game_dir, arg)?;
-    let pe = PeFile::parse(&exe).map_err(|e| e.to_string())?;
-    let mut image = Image::new(&pe);
-    rc_convert::patch_image(&mut image, &m)?;
-    let tables: Vec<(u32, i32, u32)> = m
-        .discover
-        .tables
-        .iter()
-        .map(|t| (t.jump, t.first, t.count))
-        .collect();
-    let opts = rc_discover::Options {
-        seeds: &m.discover.seeds,
-        data: &m.discover.data,
-        noreturn: &m.discover.noreturn,
-        tables: &tables,
-    };
-    let map = rc_discover::discover(&pe, &image, &opts);
-    Ok((m, pe, image, map))
-}
-
-fn discover(game_dir: &Path, arg: &GameArg, out: Option<&Path>, show: &[String]) -> Result<()> {
-    let (m, _pe, image, map) = analyse(game_dir, arg)?;
-    if !show.is_empty() {
-        for spec in show {
-            let (a, n) = spec.split_once(':').unwrap_or((spec, "16"));
-            let addr = u32::from_str_radix(a.trim_start_matches("0x"), 16)
-                .map_err(|e| format!("--show {spec}: {e}"))?;
-            let count = n.parse().map_err(|e| format!("--show {spec}: {e}"))?;
-            report::show(&image, &map, addr, count);
-        }
-        return Ok(());
-    }
-    report::codemap(&map);
-
-    let out = match out {
-        Some(o) => o.to_path_buf(),
-        None => repo_root()?.join("generated").join(&m.game.id),
-    };
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let path = out.join("codemap.json");
-    let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| format!("{}: {e}", path.display()))?;
-    eprintln!("wrote generated/{}/codemap.json", m.game.id);
-    Ok(())
-}
-
-fn lift(
-    game_dir: &Path,
-    arg: &GameArg,
-    out: Option<&Path>,
-    comments: bool,
-    native: &[String],
-) -> Result<()> {
-    let (m, _pe, image, map) = analyse(game_dir, arg)?;
-    let mut functions: Vec<rc_ir::Function> = map
-        .functions
-        .iter()
-        .map(|f| rc_x86::lift_function(&image, &map, f))
-        .collect();
-    let mut entries: std::collections::BTreeSet<u32> =
-        map.functions.iter().map(|f| f.addr).collect();
-    let mut modules = Vec::new();
-    for md in &m.modules {
-        let path = find_ci(game_dir, &md.file)
-            .ok_or_else(|| format!("{} not found in {}", md.file, game_dir.display()))?;
-        let data = read(&path)?;
-        md.check(&data)
-            .map_err(|e| format!("{} is not the expected file: {e}", md.file))?;
-        let pe = PeFile::parse(&data).map_err(|e| format!("{}: {e}", md.file))?;
-        if pe.image_base != md.image_base {
-            return Err(format!(
-                "{}: image base {:#x}, expected {:#x}",
-                md.file, pe.image_base, md.image_base
-            ));
-        }
-        let img = Image::new(&pe);
-        let mm = rc_discover::discover(&pe, &img, &rc_discover::Options::default());
-        eprintln!(
-            "{}: {} functions, {} unknown bytes",
-            md.file,
-            mm.functions.len(),
-            mm.coverage.unknown_total()
-        );
-        entries.extend(mm.functions.iter().map(|f| f.addr));
-        functions.extend(
-            mm.functions
-                .iter()
-                .map(|f| rc_x86::lift_function(&img, &mm, f)),
-        );
-        modules.push(md.file.clone());
-    }
-    functions.sort_by_key(|f| f.addr);
-    rc_convert::apply_patches(&mut functions, &m)?;
-    report::lift(&functions);
-    let names = rc_emit_c::Entries {
-        prefix: "f_".into(),
-        entries,
-    };
-    if !native.is_empty() {
-        let out = match out {
-            Some(o) => o.to_path_buf(),
-            None => repo_root()?
-                .join("generated")
-                .join(&m.game.id)
-                .join("native"),
-        };
-        return lift_native(&functions, &names.entries, &modules, native, &out);
-    }
-    let tree = rc_emit_c::program(
-        &names,
-        &functions,
-        &modules,
-        rc_emit_c::Options {
-            comments,
-            flags_at_return: true,
-        },
-    );
-    let out = match out {
-        Some(o) => o.to_path_buf(),
-        None => repo_root()?.join("generated").join(&m.game.id).join("c"),
-    };
-    // Replace the tree: stale files from an earlier run would be compiled.
-    // A file that comes out the same is left alone (and its time with it),
-    // so that a build recompiles only what changed.
-    if out.is_dir() {
-        for e in fs::read_dir(&out).map_err(|e| e.to_string())?.flatten() {
-            let p = e.path();
-            let gone = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_none_or(|n| !tree.contains_key(n));
-            if gone && p.extension().is_some_and(|x| x == "c" || x == "h") {
-                fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            }
-        }
-    }
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let (mut bytes, mut changed) = (0, 0);
-    for (name, src) in &tree {
-        bytes += src.len();
-        let path = out.join(name);
-        if fs::read(&path).is_ok_and(|old| old == src.as_bytes()) {
-            continue;
-        }
-        fs::write(&path, src).map_err(|e| format!("{name}: {e}"))?;
-        changed += 1;
-    }
-    eprintln!(
-        "wrote {} files ({changed} changed), {:.1} MB of C, to generated/{}/c",
-        tree.len(),
-        bytes as f64 / 1e6,
-        m.game.id
-    );
-    Ok(())
-}
-
-/// Compile `functions` to a WebAssembly module for the web shell, on all
-/// cores, and write it to `out/code-wasm32.wasm`.
-fn lift_wasm(functions: &[rc_ir::Function], modules: &[String], out: &Path) -> Result<()> {
-    use rc_emit_wasm::{Compiler, Options, link};
-    let addrs: BTreeSet<u32> = functions.iter().map(|f| f.addr).collect();
-    let compiler = Compiler::new(&addrs, Options::default());
-    let start = std::time::Instant::now();
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let chunk = functions.len().div_ceil(workers).max(1);
-    let results: Vec<_> = std::thread::scope(|s| {
-        let handles: Vec<_> = functions
-            .chunks(chunk)
-            .map(|part| {
-                let compiler = &compiler;
-                s.spawn(move || {
-                    part.iter()
-                        .map(|f| compiler.compile(f))
-                        .collect::<std::result::Result<Vec<_>, _>>()
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(rc_emit_wasm::Error("a worker panicked".into())))
-            })
-            .collect()
-    });
-    let mut compiled = Vec::with_capacity(functions.len());
-    for r in results {
-        compiled.extend(r.map_err(|e| e.to_string())?);
-    }
-    let module = link(&compiled, modules).map_err(|e| e.to_string())?;
-    let path = out.join("code-wasm32.wasm");
-    fs::write(&path, &module).map_err(|e| format!("{}: {e}", path.display()))?;
-    eprintln!(
-        "wasm32: {} functions in {:.1} s on {workers} threads, {:.1} MB of code, to {}",
-        compiled.len(),
-        start.elapsed().as_secs_f64(),
-        module.len() as f64 / 1e6,
-        path.display()
-    );
-    Ok(())
-}
-
-/// Compile `functions` to native code for each of `targets`, on all
-/// cores, and write one blob per target into `out`.
-fn lift_native(
-    functions: &[rc_ir::Function],
-    entries: &BTreeSet<u32>,
-    modules: &[String],
-    targets: &[String],
-    out: &Path,
-) -> Result<()> {
-    use rc_emit_native::{Compiler, Options, Target, link};
-    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    for t in targets {
-        if t == rc_emit_wasm::TARGET_NAME {
-            lift_wasm(functions, modules, out)?;
-            continue;
-        }
-        let target = if t == "host" {
-            Target::host().ok_or("this machine is not a native-code target")?
+    println!("imports     {} functions", pe.import_count());
+    for d in &pe.imports {
+        if o.imports {
+            let names: Vec<_> = d.functions.iter().map(|f| f.name.to_string()).collect();
+            println!("  {}: {}", d.dll, names.join(" "));
         } else {
-            Target::from_name(t).ok_or_else(|| format!("unknown target {t}"))?
-        };
-        let compiler = Compiler::new(target, Options::default()).map_err(|e| e.to_string())?;
-        let start = std::time::Instant::now();
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let chunk = functions.len().div_ceil(workers).max(1);
-        let results: Vec<_> = std::thread::scope(|s| {
-            let handles: Vec<_> = functions
-                .chunks(chunk)
-                .map(|part| {
-                    let compiler = &compiler;
-                    s.spawn(move || {
-                        part.iter()
-                            .map(|f| compiler.compile(f, entries))
-                            .collect::<std::result::Result<Vec<_>, _>>()
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err(rc_emit_native::Error("a worker panicked".into())))
-                })
-                .collect()
-        });
-        let mut compiled = Vec::with_capacity(functions.len());
-        for r in results {
-            compiled.extend(r.map_err(|e| e.to_string())?);
+            println!("  {:16} {}", d.dll, d.functions.len());
         }
-        let blob = link(target, &compiled, modules).map_err(|e| e.to_string())?;
-        let path = out.join(format!("code-{}.bin", target.name()));
-        fs::write(&path, &blob).map_err(|e| format!("{}: {e}", path.display()))?;
-        eprintln!(
-            "{}: {} functions in {:.1} s on {workers} threads, {:.1} MB of code, to {}",
-            target.name(),
-            compiled.len(),
-            start.elapsed().as_secs_f64(),
-            blob.len() as f64 / 1e6,
-            path.display()
-        );
     }
-    Ok(())
+    if !pe.exports.is_empty() {
+        println!("exports     {}", pe.exports.len());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `appimage RUNTIME PROGRAM ICON.svg OUT`: the program as an AppImage, the template the web
+/// page puts a game into (tools/build-appimage).
+fn appimage(args: &[String]) -> Result<ExitCode, String> {
+    let [runtime, program, icon, out] = args else {
+        return Err("usage: recomp appimage RUNTIME PROGRAM ICON.svg OUT".into());
+    };
+    let read = |path: &String| std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+    let io = |e: std::io::Error| format!("{out}: {e}");
+    // Everything is read before the output is made.
+    let (runtime, program, icon) = (read(runtime)?, read(program)?, read(icon)?);
+    let file = std::fs::File::create(out).map_err(io)?;
+    let mut image = rc_convert::appimage::AppImageWriter::new(&runtime, file).map_err(io)?;
+    let desktop = "[Desktop Entry]\nType=Application\nName=Tropico\nExec=AppRun\n\
+                   Icon=tropico\nCategories=Game;StrategyGame;\nTerminal=false\n";
+    for (name, mode, data) in [
+        ("AppRun", 0o755, &program[..]),
+        ("tropico.desktop", 0o644, desktop.as_bytes()),
+        ("tropico.svg", 0o644, &icon),
+        (".DirIcon", 0o644, &icon),
+    ] {
+        image.file(name, mode, data).map_err(io)?;
+    }
+    image.finish().map_err(io)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_extras_are_ignored() {
+        assert!(is_ignored_extra(Path::new("app/goggame-1207663793.dll")));
+        assert!(is_ignored_extra(Path::new("GameuxInstallHelper.dll")));
+        assert!(is_ignored_extra(Path::new("libvorbisfile-3.dll")));
+        assert!(!is_ignored_extra(Path::new("Tropico.EXE")));
+        assert!(!is_ignored_extra(Path::new("winmm.dll")));
+    }
+
+    #[test]
+    fn addresses() {
+        assert_eq!(parse_u32("0x11000000"), Ok(0x1100_0000));
+        assert_eq!(parse_u32("4096"), Ok(4096));
+        assert!(parse_u32("0xzz").is_err());
+    }
+
+    #[test]
+    fn timestamps() {
+        assert_eq!(fmt_timestamp(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(fmt_timestamp(1_000_000_000), "2001-09-09 01:46:40 UTC");
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
 }

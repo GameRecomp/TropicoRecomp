@@ -69,10 +69,26 @@ fn branches_and_tables() {
 
 #[test]
 fn traps_name_what_is_missing() {
-    // emms: MMX is not modelled.
-    let i = rc_x86::lift_insn(&dec(&[0x0f, 0x77]), Flow::Next, None);
+    // addps xmm0, xmm1: SSE is not modelled.
+    let i = rc_x86::lift_insn(&dec(&[0x0f, 0x58, 0xc1]), Flow::Next, None);
     assert_eq!(i.term, Term::Stop);
-    assert!(trap_text(&i.stmts).is_some_and(|t| t.contains("emms") && t.contains("0x00401000")));
+    assert!(trap_text(&i.stmts).is_some_and(|t| t.contains("addps") && t.contains("0x00401000")));
+    // paddw mm0, mm1 is: an MMX register write.
+    let i = rc_x86::lift_insn(&dec(&[0x0f, 0xfd, 0xc1]), Flow::Next, None);
+    assert!(
+        matches!(i.stmts.as_slice(), [Stmt::SetMm(0, _)]),
+        "{:?}",
+        i.stmts
+    );
+    // emms is: every x87 register tagged empty.
+    let i = rc_x86::lift_insn(&dec(&[0x0f, 0x77]), Flow::Next, None);
+    assert!(trap_text(&i.stmts).is_none());
+    let frees = i
+        .stmts
+        .iter()
+        .filter(|s| matches!(s, Stmt::Fpu(rc_ir::Fpu::Free(_))))
+        .count();
+    assert_eq!(frees, 8);
     // int3 ends execution with a trap of its own.
     let i = rc_x86::lift_insn(&dec(&[0xcc]), Flow::Stop, None);
     assert_eq!(i.term, Term::Stop);
@@ -81,9 +97,17 @@ fn traps_name_what_is_missing() {
 
 #[test]
 fn repeated_string_instructions_loop() {
-    // rep movsd
-    let i = rc_x86::lift_insn(&dec(&[0xf3, 0xa5]), Flow::Next, None);
-    assert_eq!(i.term, Term::Next);
+    // rep movsd and rep stosb are one block each, done by the runtime.
+    for (bytes, fill, size) in [([0xf3, 0xa5], false, 4), ([0xf3, 0xaa], true, 1)] {
+        let i = rc_x86::lift_insn(&dec(&bytes), Flow::Next, None);
+        assert_eq!(i.term, Term::Next);
+        assert_eq!(
+            i.stmts,
+            [Stmt::Helper(rc_ir::Helper::RepString { fill, bytes: size })]
+        );
+    }
+    // A search loops.
+    let i = rc_x86::lift_insn(&dec(&[0xf2, 0xae]), Flow::Next, None);
     assert!(
         matches!(i.stmts.as_slice(), [Stmt::Loop(body)] if matches!(body.first(), Some(Stmt::BreakIf(_))))
     );
@@ -114,4 +138,32 @@ fn segment_registers_follow_the_flat_model() {
     // mov ds, ax still traps: segments cannot be changed.
     let i = rc_x86::lift_insn(&dec(&[0x8e, 0xd8]), Flow::Next, None);
     assert!(trap_text(&i.stmts).is_some());
+}
+
+/// Number of guest-memory loads in a statement list (not inside loops or ifs).
+fn loads(s: &[Stmt]) -> usize {
+    s.iter()
+        .filter(|s| matches!(s, Stmt::Let(_, Expr::Load(..))))
+        .count()
+}
+
+#[test]
+fn values_that_are_dropped_are_not_loaded() {
+    // popad: seven registers from the stack; the saved esp is skipped, not read.
+    let i = rc_x86::lift_insn(&dec(&[0x61]), Flow::Next, None);
+    assert_eq!(loads(&i.stmts), 7);
+    // pop es: the selector is dropped without a read.
+    let i = rc_x86::lift_insn(&dec(&[0x07]), Flow::Next, None);
+    assert_eq!(loads(&i.stmts), 0);
+}
+
+#[test]
+fn compare_with_zero_has_a_constant_carry() {
+    // cmp eax, 0: CF is 0, not `eax < 0`.
+    let i = rc_x86::lift_insn(&dec(&[0x83, 0xf8, 0x00]), Flow::Next, None);
+    let cf = i.stmts.iter().find_map(|s| match s {
+        Stmt::SetFlag(rc_ir::Flag::Cf, e) => Some(e),
+        _ => None,
+    });
+    assert_eq!(cf, Some(&Expr::Const(rc_ir::W::B8, 0)));
 }

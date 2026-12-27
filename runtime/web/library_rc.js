@@ -181,7 +181,7 @@ addToLibrary({
     const helpers = _rc_wasm_helpers();
     const h = (i) => table.get(HEAPU32[(helpers >> 2) + i]);
     await WebAssembly.instantiate(mod, {
-      rc: { dispatch: h(0), trap: h(1), cpuid: h(2), rdtsc: h(3), fpu: h(4), fstsw: h(5), point: h(6) },
+      rc: { dispatch: h(0), trap: h(1), cpuid: h(2), rdtsc: h(3), fpu: h(4), fstsw: h(5), point: h(6), mmx: h(7), string: h(8) },
       env: {
         memory: wasmMemory,
         table,
@@ -222,10 +222,13 @@ addToLibrary({
     });
   },
 
+  rc_web_finish__async: 'auto',
   rc_web_finish__deps: ['$RC'],
   rc_web_finish: (next, nextBase, nextEnd) => {
-    // After this thread's entry has returned and its promise settled.
-    setTimeout(() => RC.go(next, nextBase, nextEnd), 0);
+    // The ended thread may still have the game's code on its stack (ExitThread):
+    // it waits for a promise nothing settles, and is collected with it.
+    queueMicrotask(() => RC.go(next, nextBase, nextEnd));
+    return new Promise(() => {});
   },
 
   rc_web_prefetch__async: 'auto',

@@ -1,6 +1,6 @@
 # Tropico 1: scrolling the map
 
-What `games/tropico1/patch_scroll.c` changes and why (issue #1). Addresses are
+What `app/src/patches/tropico1/scroll.rs` changes and why (issue #1). Addresses are
 in `Tropico.EXE` (GOG 2.1.0.14).
 
 ## How the game scrolls
@@ -63,7 +63,7 @@ under the other check boxes; the page ticks it when the settings' byte at
 `+0x97` is 0 and toggles that byte itself, and the game keeps it in its
 settings file. The text lookup (`0x004f1f40`, the number in `ecx`) gives our
 label and tooltip for its texts 3211 and 3212, in the game's language
-(`lang.c`).
+(`lang.rs`).
 
 ## The speed at the edge
 
@@ -77,7 +77,7 @@ took longer than that for a pass: with faster passes the map scrolled 45 ms
 worth each pass, faster the faster the game ran, and in jumps.
 
 The manifest's code makes the least 0 and has the rate read from the patch
-variable at `0x0001f008`. For the map's edges `patch_scroll.c` puts there
+variable at `0x0001f008`. For the map's edges `scroll.rs` puts there
 0.75 x 45 / 33.3 (about one virtual unit a millisecond, about 680 pixels a
 second at 1024 wide): the speed the map had when the game showed 30 frames a
 second, as it did on a 60 Hz screen, where the game's two copies to the

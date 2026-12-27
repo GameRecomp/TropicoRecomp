@@ -1,49 +1,53 @@
 # SPDX-License-Identifier: MIT
-# Tropico 2: Pirate Cove, GOG release (installer setup_tropico2_2.1.0.14.exe).
+# Tropico 2: Pirate Cove. Overview: docs/TARGETS.md
+schema = 1
 
 [game]
 id = "tropico2"
 title = "Tropico 2: Pirate Cove"
-release = "GOG 2.1.0.14"
-exe = "Tropico2.exe"
-sha256 = "623f22f0766967ae1c6ac793bef671bd89fa33620eacfeb8a68dde3fbe120ec4"
-size = 5959680
-image_base = 0x00400000
+title_de = "Tropico 2: Die Pirateninsel"
+gog_id = "1207663963"
 
-[ingest]
-required = [
-    "binkw32.dll",
-    "Mss32.dll",
-    "Data/data.{}",
-    "Data/font.{}",
+[[variant]]
+id = "gog-en"
+store = "gog"
+language = "en"
+content = ["base"]
+media = [
+  { file = "setup_tropico2_2.1.0.14.exe", kind = "inno", size = 1181036048, sha256 = "fbf1c46a2d6fbe325fcf78cc08097f200990c4b1d43e163ac4f4a8b17c3e5a4e" },
 ]
 
-[discover]
-seeds = []
-data = []
-noreturn = []
+# --- executables -------------------------------------------------------------
+
+[[binary]]
+name = "Tropico2.exe"
+role = "main"
+treatment = "lift"
+size = 5959680
+sha256 = "623f22f0766967ae1c6ac793bef671bd89fa33620eacfeb8a68dde3fbe120ec4"
+variants = ["gog-en"]
 
 # The statically linked CRT's memcpy and memmove copy a short tail with
-# `sub ecx, 4; jb tail; ...; tail: jmp [ecx*4 + table]`, indexing the table
-# with -4..-1, as in Tropico 1. Nothing bounds that for the analysis.
-tables = [
-    { jump = 0x008a7d64, first = -4, count = 4 },
-    { jump = 0x008acc44, first = -4, count = 4 },
+# `sub ecx, 4; jb tail; ...; tail: jmp [ecx*4 + table]`, indexing the table with -4..-1.
+# Nothing bounds that for the analysis; `table` is its first entry.
+[binary.discover]
+# Functions discovery takes for data or leaves out: only code it does not reach calls them.
+seeds = [
+    0x004b4df0, 0x004ccd10, 0x004ce010, 0x004d1430, 0x004da610, 0x00545f90,
+    0x005585d0, 0x0057b120, 0x0057b670, 0x0057c320, 0x0057e770, 0x0057fff0,
+    0x005804d0, 0x00580740, 0x00581fc0, 0x005847a0, 0x00584d00, 0x00586cc0,
+    0x00587be0, 0x00587c60, 0x00587d60, 0x00588020, 0x00588220, 0x005882a0,
+    0x005882e0, 0x005884e0, 0x00588720, 0x00588760, 0x00588960, 0x008f6ae0,
+    0x008f7bd0, 0x008076e0,
+]
+jump_tables = [
+    { at = 0x008a7d64, table = 0x008a7e58, count = 4 },
+    { at = 0x008acc44, table = 0x008acd38, count = 4 },
 ]
 
-# DLLs the game ships whose code is lifted with it: the Bink video codec of
-# this release (its own copy, as for the executable; a newer one than
-# Tropico's).
-[[modules]]
-id = "binkw32"
-file = "binkw32.dll"
-sha256 = "892a51c4056efcb22297a3b44a3491e3f5888f28b08ed1b17030f24acffedb44"
-size = 358963
-image_base = 0x30000000
-
-# Changes to what the game does: the code is in patches.c and the files it
-# includes; each entry names the patch it belongs to.
-[patch]
+# Changes to what the game does: the code is in app/src/patches; each entry names the patch it
+# belongs to.
+[binary.patch]
 hooks = [
     0x00867480, # resolution: the width of a screen-size setting
     0x00644a20, # resolution: the HUD's bar draws itself
@@ -95,3 +99,21 @@ points = [
     0x008b9bb3, # scroll: again
     0x008b9bba, # scroll: and has
 ]
+
+[[binary]]
+name = "binkw32.dll"
+role = "library"
+treatment = "lift"
+size = 358963
+sha256 = "892a51c4056efcb22297a3b44a3491e3f5888f28b08ed1b17030f24acffedb44"
+variants = ["gog-en"]
+notes = "The Bink video codec of this release (its own copy)"
+
+[[binary]]
+name = "Mss32.dll"
+role = "library"
+treatment = "hle"
+size = 349696
+sha256 = "441b290e7dc6334eb5023cd9b7937739298fdd66c104d4c96e5edcf642ae912d"
+variants = ["gog-en"]
+notes = "Miles Sound System: hle/rust/mss32.rs"

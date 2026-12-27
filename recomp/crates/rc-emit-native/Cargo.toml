@@ -3,7 +3,7 @@
 name = "rc-emit-native"
 description = "IR to native machine code (x86-64, ARM64) with Cranelift, as one position-independent blob the runtime loads"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 rust-version.workspace = true
 

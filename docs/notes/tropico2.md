@@ -50,7 +50,7 @@ island generator never finished.
 - Miles: whole sounds on samples, from a file image or raw PCM, with loop
   counts and end callbacks; the newer driver and volume calls.
 - Direct3D 7 on DirectDraw's surfaces with a software rasteriser
-  (`hle/ddraw/d3d.c`). The game draws its world as pre-transformed, textured
+  (`hle/rust/ddraw/d3d.rs`). The game draws its world as pre-transformed, textured
   triangle strips; two fast paths take nearly every pixel (a texel copied,
   and a 16-bit texture times an interpolated colour, blended by source
   alpha, its texels' channels from a table made once per format).

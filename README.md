@@ -1,99 +1,98 @@
-<p align="center"><img src="docs/img/icon.svg" width="128" alt="TropicoRecomp icon"></p>
+<p align="center">
+  <img src="tools/icons/tropico1.svg" width="112" alt="Tropico icon">
+  <img src="tools/icons/tropico2.svg" width="112" alt="Tropico 2 icon">
+</p>
 
 # TropicoRecomp
 
-## 👉 [**Open the converter: gamerecomp.github.io/TropicoRecomp**](https://gamerecomp.github.io/TropicoRecomp/) 👈
+**Play your own copy of Tropico or Tropico 2 on today's systems**, as one native program or right in your browser.
 
-**Turn your GOG installer into a native Tropico for Windows, Linux, macOS or Android, right in your browser.**
+TropicoRecomp rebuilds **Tropico** (PopTop Software, 2001) and **Tropico 2: Pirate Cove** (Frog City, 2003) as native
+programs, from your own copy: no emulator, no Wine. The games' own code is translated ahead of time ("static
+recompilation") and runs on a small replacement for the parts of Windows and DirectX it uses.
 
-A static recompilation of **Tropico** (PopTop Software, 2001) and, after it,
-**Tropico 2: Pirate Cove** (Frog City, 2003): the 32-bit x86 Windows machine
-code of each game is translated ahead of time into portable C (or straight
-into native machine code), and that code runs on a runtime that reimplements
-the parts of Windows and the middleware the game calls, on top of SDL3.
+> Unofficial fan project, not affiliated with or endorsed by the rights holders.
+> This repository contains **no game code and no game data**, and never will: you bring the game.
 
-The result is a native program for Linux, Windows, macOS and Android
-(x86-64 and ARM64). There is no emulator, no interpreter and no Wine in the
-result.
+## The games
 
-**Status:** Tropico 1 runs: the intro movies, the menus, and a new game on
-a random island, with sound. Tropico 2 runs: its intro, its menus, the
-campaign and new games on a generated island, its world drawn by our
-Direct3D 7, and in widescreen (16:9 to 21:9 and phones) when chosen. A
-converter page turns the GOG installer into a build for Windows, Linux,
-macOS or Android, for Tropico and for Tropico 2. See
-[docs/PLAN.md](docs/PLAN.md).
+| | Game | What you need |
+|-|------|---------------|
+| <img src="tools/icons/tropico1.svg" width="32" alt=""> | **Tropico** | the GOG installer, English or German (`setup_tropico_2.1.0.14.exe`) |
+| <img src="tools/icons/tropico2.svg" width="32" alt=""> | **Tropico 2: Pirate Cove** | the GOG installer (`setup_tropico2_2.1.0.14.exe`) |
 
-## You bring the game
+Other releases are refused: the translation is made for these executables.
 
-This repository contains **no game code and no game data**, and never will:
+## How to play
 
-- The original executables, DLLs, archives, movies, music and manuals are not
-  here. You need your own copy (the GOG releases are the supported versions).
-- The C generated from an executable is derived from it, so it is never
-  committed and never distributed. It is produced on your machine, from your
-  copy, every time.
-- What *is* here: the recompiler, the runtime, the Win32 and middleware
-  reimplementations, and per-game metadata (file hashes, addresses, names we
-  chose ourselves).
+1. Start the program `tropico`. The start screen shows both games.
+2. **Add** a game: its GOG installer, a zip, or an installed folder (also by dropping it onto the window).
+3. Press **Play**. The first start translates the game's code and takes a few seconds; later starts do not.
 
-Put your installed game under `orig/` (ignored by git); see
-[docs/WORKFLOWS.md](docs/WORKFLOWS.md#1-ingest-a-game-copy).
+On Linux the program uses the system's fonts (`fonts-liberation` or DejaVu). From a terminal:
 
-Or use the converter page: it runs in your browser, takes your GOG
-installer and gives you a zip that runs on Windows, Linux or macOS, or an
-app (APK) for Android. The installer never leaves your machine, and the
-page serves only the tools
-(see [docs/WORKFLOWS.md](docs/WORKFLOWS.md#11a-the-converter)). The same
-converter comes as a program for Windows and Linux with each release
-(`TropicoRecomp-converter-*`): `recomp convert setup_tropico_2.1.0.14.exe
---system linux`, for any of the systems, without a browser.
-
-## How it works
-
-```
-orig/t1/app/Tropico.EXE          your copy (PE32, x86, MSVC 6), with its binkw32.dll
-        │
-        ▼
-  recompiler (Rust)              load PE → discover functions → lift to IR
-        │                        → emit C, or native code (Cranelift)
-        ▼
-  generated/tropico1/c/*.c       never committed (or a native-code blob)
-        │   + runtime/ (C)       CPU state, guest memory, dispatch, PE loader, threads
-        │   + hle/ (C)           kernel32, user32, gdi32, DirectDraw,
-        │                        Miles Sound System, WinMM  →  SDL3
-        ▼
-  build/release/games/tropico1/tropico1   native executable; reads game data from orig/
+```sh
+tropico add setup_tropico_2.1.0.14.exe     # add a game
+tropico list                               # what was added
+tropico tropico1                           # play it
+tropico --game-dir /path/to/an/install     # play a folder without adding it
 ```
 
-The converter does the same in the browser: it reads the installer,
-compiles the game to native code and packs it with a prebuilt shell (the
-runtime without any game code) for the chosen system.
+### In the browser
 
-| Part | Language | Why |
-|---|---|---|
-| Recompiler (`recomp/`) | Rust | Safe, fast, and compiles to `wasm32` so it can run in a browser |
-| Generated code | C11, or native code from the same IR | C compiles everywhere and is easy to read and debug; native code is what a browser can make in seconds |
-| Runtime and HLE (`runtime/`, `hle/`) | C11 | Same toolchain as the generated code; SDL3 is a C API |
-| Platform layer | SDL3 | Window, input, audio, GPU, filesystem; satellites (`SDL3_ttf`, `SDL3_mixer`) where they fit |
-| Converter (`web/`) | HTML and JavaScript around the Rust pipeline in WebAssembly | Runs in the user's browser; nothing is uploaded |
+The [web page](https://gamerecomp.github.io/TropicoRecomp/) does the same: add your installer and play. The game is
+translated and kept in your browser; nothing is uploaded. It needs a browser with WebAssembly stack switching (JSPI):
+current Chrome, Edge or Firefox. The page can also hand you a game as a program for Windows, Linux or Android.
 
-## Documents
+### Controls
+
+The games keep their own mouse and keyboard controls. The program adds:
+
+| | |
+|-|-|
+| Settings menu | **F12** |
+| Full screen | **Alt+Enter** |
+| Screenshot (PNG) | **Print** or **F11** |
+| Move the map | drag it with the mouse or a finger |
+| Two fingers pinched | zoom |
+
+| Gamepad | |
+|-|-|
+| Left stick | pointer |
+| A / B | left / right click |
+| X / Y | space / enter |
+| Right stick, d-pad | scroll (arrow keys) |
+| Shoulder buttons | mouse wheel |
+| Start | Escape |
+| Guide, or Start + Back | settings menu |
+
+### Settings
+
+The menu sets the resolution (the window's or the screen's size, larger figures at ×1.5 to ×3, or a fixed size,
+widescreen included), the size of the games' interface, how the picture is scaled (pixel exact, smooth, and
+filters such as xBR, FSR or CRT), a frame limit and the mouse pointer. They are stored in `config.json`
+in the program's folder (Linux `~/.local/share/tropicorecomp/tropico/`, Windows `%APPDATA%\tropicorecomp\tropico\`).
+Saved games are in `tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` beside it.
+
+## For developers
+
+```sh
+cargo build --release          # needs Rust and SDL3, SDL3_ttf, SDL3_mixer; or --features tropico/vendored
+cargo test
+```
 
 | Document | Contents |
 |---|---|
-| [docs/PLAN.md](docs/PLAN.md) | Goals, milestones with exit criteria, risks, open decisions |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Recompiler pipeline, generated-code contract, runtime, HLE, WebAssembly design |
-| [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | Step-by-step workflows: ingest, recompile, bring-up, testing, commits, releases |
-| [docs/TARGETS.md](docs/TARGETS.md) | What the two executables look like (measured facts) and what that implies |
-| [docs/RESEARCH.md](docs/RESEARCH.md) | Survey of eight existing static recompilation projects and what we take from each |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | The hard rules, in short |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works |
+| [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | Building, running, testing, releasing |
+| [docs/PLAN.md](docs/PLAN.md) | State, what is open, decisions |
+| [docs/RUST-PORT.md](docs/RUST-PORT.md) | The rewrite in Rust and what was checked where |
+| [docs/TARGETS.md](docs/TARGETS.md) | What the two executables look like |
+| [docs/RESEARCH.md](docs/RESEARCH.md) | Other static recompilation projects |
+| [docs/notes/](docs/notes/) | What was found about the games |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | The rules, in short |
 
 ## Legal
 
-An unofficial fan project, not affiliated with or endorsed by the rights
-holders. "Tropico" is a trademark of its owner and is used here only to name
-the games this software works with.
-
-The code in this repository is under the MIT licence (see
-[LICENSE](LICENSE)). Only the GOG releases of the games are supported.
+"Tropico" is a trademark of its owner and is used here only to name the games this software works with. The code in
+this repository is under the [MIT licence](LICENSE); code of others is named in [THIRD-PARTY.md](THIRD-PARTY.md).

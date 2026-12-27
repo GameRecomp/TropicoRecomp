@@ -1,6 +1,6 @@
 # Tropico 2: the full screen box, and text fields
 
-What `games/tropico2/patch_fullscreen.c` and `patch_textedit.c` change and
+What `app/src/patches/tropico2/fullscreen.rs` and `textedit.rs` change and
 why. Addresses are in `Tropico2.exe` (GOG 2.1.0.14).
 
 ## Full screen
@@ -25,7 +25,7 @@ when not (returning to `0x006d2fa3`/`0x006d2fb5` and
 
 So, as for Tropico ([tropico1-options.md](tropico1-options.md)), the game
 always stays in its full screen, and the box is the host's full screen
-(`rc_display.fullscreen`, and settings.ini): those calls from the box (and
+(`rc_display.fullscreen`, and config.json): those calls from the box (and
 the toggle) set the host's and do nothing else; any other call for a window
 gets the game's full screen; the pages read the host's state; and the
 start-up, which reads the preference first when it makes the game's window
@@ -44,7 +44,7 @@ the dialog closes. Keys come to it as messages (`'kydn'`, `'char'`,
 `'kyup'`) through the focus of the dialog's window (`+0xd8` of a `TWindow`).
 
 So the field is typed into while its behaviour is attached and its window
-shown; `patch_textedit.c` tells the host its rectangle (where it is drawn,
+shown; `textedit.rs` tells the host its rectangle (where it is drawn,
 `tropico2_drawn_by`), for an on-screen keyboard (`rc_plat_text_input`).
 
 Unlike Tropico's ([tropico1-textedit.md](tropico1-textedit.md)), a click on

@@ -1,11 +1,11 @@
 # Tropico 1: resolutions beyond the game's own
 
-What `games/tropico1/patch_resolution.c` changes and why. Every address was
+What `app/src/patches/tropico1/resolution.rs` changes and why. Every address was
 found by the [Tropico resolution patch](https://github.com/mulgrath/tropico-resolution-patch)
 (MIT), whose `dev/FINDINGS.md` records how; this page describes what the game
 does at each place in our own words. That patch changes the game in memory as
 it runs; here the same changes are made when the game is lifted (the
-manifest's `[patch]`) and through the runtime (`patches.c`). Addresses are in
+manifest's `[patch]`) and through the runtime (`app/src/patches/`). Addresses are in
 `Tropico.EXE` of the GOG release 2.1.0.14.
 
 ## The resolutions the game knows
@@ -66,7 +66,8 @@ the game finds a mode's slot by its width.
   "copy 1:1" and "size the widget to the movie". Its constructor copies those
   flags to `+0x7a` and `+0x7e`; at `0x00530a51`, just after, a patch point sets
   them to "scale to the widget" and "keep the widget's size" for that one
-  widget (the virtual rectangle 2572,1481 560x560).
+  widget (the virtual rectangle 2572,1481 560x560), and for the credits'
+  dancers (1240x1240).
 - The scaler (in `0x00531990`) draws the part of a movie widget that is to be
   drawn from the part of the movie under it. It divides the part's left,
   right and bottom by the widget's scale (widget / movie: the x scale in
@@ -86,8 +87,8 @@ the game finds a mode's slot by its width.
 
 The HUD and the menus are drawn from art made for each of the five stock
 sizes, picked by the file's extension (slot 4's is `.i16`); a loose file in
-`data\` is found before the one in the archives. `patch_art.c` drives the
-Tropico resolution patch's art generator (`third_party/tropico-resolution-patch`),
+`data\` is found before the one in the archives. `art.rs` drives the
+Tropico resolution patch's art generator (`app/src/patches/tropico1/artgen.rs`),
 which rescales the 1600x1200 set to the chosen size, its fonts by height/1080
 (drawn from a larger size of the same face where there is one), and writes
 it to `data/` in the user directory. A set is made once per resolution and
@@ -126,7 +127,7 @@ away from it the text is laid out in a box of the wrong size and placed
 off its tab: at 16:9 it hangs out, at 20:9 (phones) or 21:9 (ultrawide) it
 is cut off.
 
-`games/tropico1/patch_vtext.c` wraps the drawer to know when the text is on
+`app/src/patches/tropico1/vtext.rs` wraps the drawer to know when the text is on
 its side, and at the call (a patch point) gives those two arguments in the
 units the renderer reads them in (height times ys/xs, width times xs/ys).
 The box then has the image's size in pixels at every aspect. The Tropico
@@ -135,7 +136,7 @@ resolution patch found the error and moved the box by numbers measured at
 
 ## Following the window
 
-With `resolution = window` (settings.ini; "This window's size" in the browser
+With `resolution = window` (config.json; "This window's size" in the browser
 player) slot 4 is the size the game is shown in (`rc_plat_area`: the window,
 the screen in full screen, the page in a browser) divided by the scale, and
 the game plays everything there:
@@ -159,7 +160,7 @@ smallest width slot 4 may have, at the window's shape, shown smaller.
 The slider offers what the browser player offers: after the game's four
 smaller slots (640x480 to 1280x1024) a stop for each size slot 4 may take
 (1360x768 to 3840x2160, the game's own 1600x1200 among them, and the one from
-`settings.ini` if it is another), and last the window's size. Its label gives
+`config.json` if it is another), and last the window's size. Its label gives
 the aspect ratio in brackets ("1920x1080 (16:9)"; "(window)" for the
 window's, in the language of the game's texts: see
 [tropico1-texts.md](tropico1-texts.md)). A size of another shape than the window is letterboxed by the
@@ -194,7 +195,7 @@ host as before. How the game builds the page is in
   asked for that slot; the window's stop makes slot 4 follow the window, and
   one of the first four stops ends that. Then the page fills itself again
   (`0x00490a60`) if it is still open. The choice is written to
-  `settings.ini`. On the setup screen of the main menu (the game's state at
+  `config.json`. On the setup screen of the main menu (the game's state at
   `0x005d6af0` is `0xb`) the game refuses to change the resolution and says
   so; the wrapper leaves that to the handler.
 
