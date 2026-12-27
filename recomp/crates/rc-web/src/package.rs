@@ -26,6 +26,7 @@ pub fn target(system: &str) -> Option<Target> {
         "android" => Some(Target::Arm64Linux),
         // The program on Windows on ARM takes the same code as on Linux on ARM.
         "windows-arm64" => Some(Target::Arm64Linux),
+        "ios" => Some(Target::Arm64Apple),
         _ => None,
     }
 }
@@ -178,6 +179,8 @@ pub async fn make(keys: &[String], system: &str, template: &str) -> Result<Strin
         "AppImage"
     } else if system == "android" {
         "apk"
+    } else if system == "ios" {
+        "ipa"
     } else {
         "zip"
     };
