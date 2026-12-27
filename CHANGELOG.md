@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0
+## 1.0.0 (2026-12-27)
 
 One program for both games, and Rust throughout.
 
@@ -21,9 +21,12 @@ One program for both games, and Rust throughout.
 - **Fixed in Tropico 2**: the view of a chosen building was black on large screens, and the map could not be dragged then.
 - **Fixed in Tropico**: the credits crashed at resolutions beyond the game's own.
 - Touch works as before.
+- **Systems**: Linux (AppImage), Windows and macOS, each for x86-64 and ARM64, Android, and the browser. The programs are
+  not signed for Windows and macOS. Tested most on Linux and in Firefox; what has run where is in `docs/RUST-PORT.md`.
 
 Saved games stay where they were (`tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` in your data folder). Settings are
 now in `config.json`; an old `settings.ini` is not read.
+On Android the program is a new app (`io.github.gamerecomp.tropicorecomp`) beside the old ones, not an update of them.
 
 ## 0.1.2 and before
 
