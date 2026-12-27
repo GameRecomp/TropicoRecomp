@@ -12,6 +12,7 @@
 //! `fs` segment.
 
 pub mod flags;
+pub mod simplify;
 
 /// Width of a value in bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -343,6 +344,24 @@ impl Expr {
     pub fn sign(self) -> Expr {
         let n = self.width().bits() - 1;
         self.bit(n)
+    }
+
+    /// The largest value it can have, as far as its form tells.
+    pub fn at_most(&self) -> u64 {
+        use BinOp as B;
+        match self {
+            Expr::Const(_, v) => *v,
+            Expr::Flag(_) => 1,
+            Expr::Bin(B::Eq | B::Ne | B::Ult | B::Ule | B::Slt | B::Sle, ..) => 1,
+            // No bit above the highest either can have.
+            Expr::Bin(B::Or | B::Xor, _, a, b) => match a.at_most().max(b.at_most()) {
+                0 => 0,
+                most => u64::MAX >> most.leading_zeros(),
+            },
+            Expr::Bin(BinOp::And, _, a, b) => a.at_most().min(b.at_most()),
+            Expr::Zext(_, a) => a.at_most(),
+            e => e.width().mask(),
+        }
     }
 
     pub fn is_zero(self) -> Expr {

@@ -290,6 +290,8 @@ impl Compiler {
             ir::Function::with_name_signature(UserFuncName::user(0, f.addr), sig.clone());
         let mut fctx = FunctionBuilderContext::new();
         let mut traps = Vec::new();
+        let pruned = (self.flags.as_ref()).map(|u| rc_ir::simplify::without_dead_flags(f, u));
+        let f = pruned.as_ref().unwrap_or(f);
         {
             let b = FunctionBuilder::new(&mut func, &mut fctx);
             let mut e = Emitter::new(b, f, entries, self.opts, ptr, cc, sig, &mut traps);
@@ -1013,6 +1015,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
             let x = self.exact(a, w);
             let n = self.expr(b);
             let n = self.fit(n, b.width(), W::B32);
+            if b.at_most() < u64::from(bits) {
+                return match op {
+                    B::Shl => self.b.ins().ishl(x, n),
+                    B::Shr => self.b.ins().ushr(x, n),
+                    _ => self.b.ins().sshr(x, n),
+                };
+            }
             let big =
                 self.b
                     .ins()
@@ -1104,6 +1113,19 @@ impl<'a, 'b> Emitter<'a, 'b> {
 
     // ---- statements ----
 
+    /// Go to `then` if `c`, else to `other`; a negated flag the other way round.
+    fn branch(&mut self, c: &E, then: ir::Block, other: ir::Block) {
+        match c {
+            E::Bin(B::Xor, W::B8, c, one) if **one == E::Const(W::B8, 1) && c.at_most() <= 1 => {
+                self.branch(c, other, then);
+            }
+            c => {
+                let c = self.expr(c);
+                self.b.ins().brif(c, then, &[], other, &[]);
+            }
+        }
+    }
+
     fn stmts(&mut self, body: &[S], addr: u32) {
         for s in body {
             self.stmt(s, addr);
@@ -1165,10 +1187,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.b.ins().store(Self::guest(), val, p, 0);
             }
             S::If(c, body) => {
-                let c = self.expr(c);
                 let then = self.b.create_block();
                 let join = self.b.create_block();
-                self.b.ins().brif(c, then, &[], join, &[]);
+                self.branch(c, then, join);
                 self.b.switch_to_block(then);
                 self.stmts(body, addr);
                 self.b.ins().jump(join, &[]);
@@ -1186,10 +1207,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 self.b.switch_to_block(exit);
             }
             S::BreakIf(c) => {
-                let c = self.expr(c);
                 let exit = *self.loops.last().expect("BreakIf inside a Loop");
                 let cont = self.b.create_block();
-                self.b.ins().brif(c, exit, &[], cont, &[]);
+                self.branch(c, exit, cont);
                 self.b.switch_to_block(cont);
             }
             S::Helper(h) => {
@@ -1264,10 +1284,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 Term::Next => self.fall(next, next_emitted, ins.addr),
                 Term::Jump(t) => self.transfer(*t, ins.addr),
                 Term::Branch(c, t) => {
-                    let c = self.expr(c);
                     let taken = self.b.create_block();
                     let not = self.b.create_block();
-                    self.b.ins().brif(c, taken, &[], not, &[]);
+                    self.branch(c, taken, not);
                     self.b.switch_to_block(taken);
                     self.transfer(*t, ins.addr);
                     self.b.ins().return_(&[]);

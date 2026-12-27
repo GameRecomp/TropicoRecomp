@@ -369,7 +369,8 @@ pub fn lift_install(
 /// each function compiled.
 pub fn compile_wasm(p: &Program, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, Error> {
     let addrs: BTreeSet<u32> = p.functions.iter().map(|f| f.addr).collect();
-    let compiler = rc_emit_wasm::Compiler::new(&addrs, rc_emit_wasm::Options::default());
+    let compiler = rc_emit_wasm::Compiler::new(&addrs, rc_emit_wasm::Options::default())
+        .with_flag_use(flag_use(p));
     let mut all = Vec::with_capacity(p.functions.len());
     for f in &p.functions {
         all.push(compiler.compile(f).map_err(|e| e.to_string())?);

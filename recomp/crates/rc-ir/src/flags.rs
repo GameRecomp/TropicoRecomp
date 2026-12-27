@@ -41,12 +41,12 @@ impl FlagUse {
     }
 }
 
-fn bit(f: Flag) -> u8 {
+pub(crate) fn bit(f: Flag) -> u8 {
     FLAGS.iter().position(|&x| x == f).map_or(0, |i| 1 << i)
 }
 
 /// The flags an expression reads.
-fn reads(e: &Expr) -> u8 {
+pub(crate) fn reads(e: &Expr) -> u8 {
     use Expr as E;
     match e {
         E::Flag(f) => bit(*f),
@@ -66,7 +66,7 @@ fn reads(e: &Expr) -> u8 {
 }
 
 /// The flags live before `stmts`, given those live after.
-fn before(stmts: &[Stmt], after: u8) -> u8 {
+pub(crate) fn before(stmts: &[Stmt], after: u8) -> u8 {
     stmts.iter().rev().fold(after, |live, s| match s {
         Stmt::SetFlag(f, e) => (live & !bit(*f)) | reads(e),
         Stmt::Let(_, e) | Stmt::SetReg(_, e) | Stmt::SetMm(_, e) | Stmt::BreakIf(e) => {

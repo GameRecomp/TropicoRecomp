@@ -97,7 +97,8 @@ pub fn programs(
 /// machine has.
 pub fn compile_wasm(p: &Program) -> Result<Vec<u8>, String> {
     let addrs: BTreeSet<u32> = p.functions.iter().map(|f| f.addr).collect();
-    let compiler = rc_emit_wasm::Compiler::new(&addrs, rc_emit_wasm::Options::default());
+    let compiler = rc_emit_wasm::Compiler::new(&addrs, rc_emit_wasm::Options::default())
+        .with_flag_use(rc_convert::lift::flag_use(p));
     let n = p.functions.len();
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
     let chunk = n.div_ceil(threads).max(1);

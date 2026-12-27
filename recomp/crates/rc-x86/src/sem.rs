@@ -223,9 +223,17 @@ fn shr(w: W, a: E, n: E) -> E {
     E::bin(B::Shr, w, a, n)
 }
 
-/// Logical not of a 0/1 value.
+/// Logical not of a 0/1 value: of a comparison, the opposite one.
 fn not1(e: E) -> E {
-    xor(W::B8, e, E::c(W::B8, 1))
+    match e {
+        E::Bin(B::Eq, w, a, b) => E::Bin(B::Ne, w, a, b),
+        E::Bin(B::Ne, w, a, b) => E::Bin(B::Eq, w, a, b),
+        E::Bin(B::Ult, w, a, b) => E::Bin(B::Ule, w, b, a),
+        E::Bin(B::Ule, w, a, b) => E::Bin(B::Ult, w, b, a),
+        E::Bin(B::Slt, w, a, b) => E::Bin(B::Sle, w, b, a),
+        E::Bin(B::Sle, w, a, b) => E::Bin(B::Slt, w, b, a),
+        e => xor(W::B8, e, E::c(W::B8, 1)),
+    }
 }
 
 fn flag(f: Flag) -> E {
@@ -986,12 +994,68 @@ impl Cx {
         })
     }
 
+    /// A register shifted by a variable count: by zero it stays as it is, which the shift itself
+    /// sees to, so only the flags are under a condition.
+    fn shift_register(&mut self, d: Loc, n: E, m: Mnemonic) -> Res<()> {
+        use Mnemonic as M;
+        let a = self.get(&d);
+        let a = self.let_(a);
+        let w = a.width();
+        let bits = w.bits();
+        let count = || and(W::B8, n.clone(), E::c(W::B8, 31));
+        let before = || {
+            and(
+                W::B8,
+                sub(W::B8, n.clone(), E::c(W::B8, 1)),
+                E::c(W::B8, 31),
+            )
+        };
+        // In 32 bits: a narrower value has room for every count.
+        let wide = match m {
+            M::Sar => a.clone().sext(W::B32),
+            _ => a.clone().zext(W::B32),
+        };
+        let wide = self.let_(wide);
+        let op = match m {
+            M::Shr => B::Shr,
+            M::Sar => B::Sar,
+            _ => B::Shl,
+        };
+        let r = self.let_(E::bin(op, W::B32, wide.clone(), count()).trunc(w));
+        let flags = |cx: &mut Cx| -> Res<()> {
+            // The bit shifted out last.
+            let last = match m {
+                M::Shr | M::Sar => E::bin(op, W::B32, wide.clone(), before()).bit(0),
+                _ => shl(W::B64, wide.clone().zext(W::B64), count()).bit(bits),
+            };
+            let cf = cx.let_(last);
+            cx.set_flag(Flag::Cf, cf.clone());
+            cx.set_flag(
+                Flag::Of,
+                match m {
+                    M::Shr => a.clone().sign(),
+                    M::Sar => E::c(W::B8, 0),
+                    _ => xor(W::B8, r.clone().sign(), cf),
+                },
+            );
+            cx.set_flag(Flag::Af, E::c(W::B8, 0));
+            cx.szp(&r);
+            Ok(())
+        };
+        self.when(not1(n.clone().is_zero()), flags)?;
+        self.set(&d, r)
+    }
+
     fn shift(&mut self, ins: &Instruction, m: Mnemonic) -> Res<()> {
         use Mnemonic as M;
         let d = self.loc(ins, 0)?;
         let Some(n) = self.count(ins, 1)? else {
             return Ok(());
         };
+        let plain = matches!(m, M::Shl | M::Sal | M::Shr | M::Sar);
+        if plain && matches!(d, Loc::Reg(_)) && !matches!(n, E::Const(..)) {
+            return self.shift_register(d, n, m);
+        }
         let a = self.get(&d);
         let w = a.width();
         let bits = w.bits();
@@ -1224,13 +1288,16 @@ impl Cx {
             let q = self.let_(E::bin(B::SDiv, cw, nn.clone(), d.clone()));
             let fits = E::bin(B::Eq, cw, q.clone(), q.clone().trunc(w).sext(cw));
             self.trap_if(not1(fits), "divide overflow");
-            (q, E::bin(B::SRem, cw, nn, d))
+            // The remainder from the quotient: one division, not two.
+            let r = sub(cw, nn, E::bin(B::Mul, cw, q.clone(), d));
+            (q, r)
         } else {
             let d = self.let_(v.zext(ww));
             let q = self.let_(E::bin(B::UDiv, ww, n.clone(), d.clone()));
             let fits = E::bin(B::Ule, ww, q.clone(), E::c(ww, w.mask()));
             self.trap_if(not1(fits), "divide overflow");
-            (q, E::bin(B::URem, ww, n, d))
+            let r = sub(ww, n, E::bin(B::Mul, ww, q.clone(), d));
+            (q, r)
         };
         let r = self.let_(r);
         match w {

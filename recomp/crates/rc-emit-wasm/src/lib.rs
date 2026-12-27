@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use rc_ir::flags::{ALL as ALL_FLAGS, FLAGS, FlagUse};
 use rc_ir::{
     BinOp as B, Expr as E, FArith, FBinary, FConst, FLoc, FUnary, Flag, Fpu, Function, Helper,
     Part, Reg, Stmt as S, Term, UnOp as U, W,
@@ -141,6 +142,8 @@ const T_MMX: u32 = 5; // (i32, i32, i64, i64) -> (i64)
 pub struct Compiler {
     index: HashMap<u32, u32>,
     opts: Options,
+    /// Which flags the program's functions hand back; without it, all of them.
+    flags: Option<FlagUse>,
 }
 
 impl Compiler {
@@ -150,11 +153,43 @@ impl Compiler {
             .enumerate()
             .map(|(i, &a)| (a, IMPORTED_FUNCS + i as u32))
             .collect();
-        Compiler { index, opts }
+        Compiler {
+            index,
+            opts,
+            flags: None,
+        }
+    }
+
+    /// Compute, store and reload only the flags the program reads (`rc_ir::flags::analyze` of
+    /// all the functions that will be compiled).
+    pub fn with_flag_use(mut self, flags: FlagUse) -> Compiler {
+        self.flags = Some(flags);
+        self
+    }
+
+    /// Without an analysis: all flags cross calls and returns, or none.
+    fn unanalyzed(&self) -> u8 {
+        if self.opts.flags_at_return {
+            ALL_FLAGS
+        } else {
+            0
+        }
+    }
+
+    /// The flags `function` hands back.
+    fn returned_by(&self, function: u32) -> u8 {
+        (self.flags.as_ref()).map_or(self.unanalyzed(), |u| u.returned(function))
+    }
+
+    /// The flags that may be read after a call to an address known only at run time.
+    fn after_indirect(&self) -> u8 {
+        (self.flags.as_ref()).map_or(self.unanalyzed(), FlagUse::after_indirect)
     }
 
     pub fn compile(&self, f: &Function) -> Result<Compiled, Error> {
         let mut traps = Vec::new();
+        let pruned = (self.flags.as_ref()).map(|u| rc_ir::simplify::without_dead_flags(f, u));
+        let f = pruned.as_ref().unwrap_or(f);
         let mut e = Emitter::new(f, self, &mut traps);
         e.function()?;
         let body = e.finish();
@@ -323,8 +358,6 @@ fn tables(order: &[&Compiled], modules: &[String]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-const FLAGS: [Flag; 6] = [Flag::Cf, Flag::Pf, Flag::Af, Flag::Zf, Flag::Sf, Flag::Of];
-
 fn flag_index(f: Flag) -> Option<usize> {
     FLAGS.iter().position(|&x| x == f)
 }
@@ -465,15 +498,15 @@ impl<'a> Emitter<'a> {
 
     // ---- state in `c` ----
 
-    fn load_state(&mut self, flags: bool) {
+    fn load_state(&mut self, flags: u8) {
         for k in 0..8u32 {
             self.i()
                 .local_get(L_C)
                 .i32_load(mem(layout::R + 4 * u64::from(k), 2))
                 .local_set(L_REG + k);
         }
-        if flags {
-            for k in 0..6u32 {
+        for k in 0..6u32 {
+            if flags & 1 << k != 0 {
                 self.i()
                     .local_get(L_C)
                     .i32_load8_u(mem(layout::FLAGS + u64::from(k), 0))
@@ -482,15 +515,15 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn spill(&mut self, flags: bool) {
+    fn spill(&mut self, flags: u8) {
         for k in 0..8u32 {
             self.i()
                 .local_get(L_C)
                 .local_get(L_REG + k)
                 .i32_store(mem(layout::R + 4 * u64::from(k), 2));
         }
-        if flags {
-            for k in 0..6u32 {
+        for k in 0..6u32 {
+            if flags & 1 << k != 0 {
                 self.i()
                     .local_get(L_C)
                     .local_get(L_FLAG + k)
@@ -1030,6 +1063,13 @@ impl<'a> Emitter<'a> {
             }
             return;
         }
+        if b.at_most() < u64::from(bits) {
+            value(self);
+            self.exact(b, w);
+            op_(self);
+            self.mask(w);
+            return;
+        }
         // A variable count: at or above the width, 0 (or the sign).
         let x = self.scratch(w);
         let n = self.scratch(W::B32);
@@ -1198,7 +1238,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn trap(&mut self, addr: u32, kind: u32, arg: u32) {
-        self.spill(true);
+        self.spill(ALL_FLAGS);
         self.i()
             .local_get(L_C)
             .i32_const(addr as i32)
@@ -1215,7 +1255,8 @@ impl<'a> Emitter<'a> {
             let d = self.depth_top();
             self.i().i32_const(k as i32).local_set(L_PC).br(d);
         } else if let Some(&fi) = self.cx.index.get(&t) {
-            self.spill(true);
+            let read = (self.cx.flags.as_ref()).map_or(ALL_FLAGS, |u| u.at_entry(t));
+            self.spill(self.cx.returned_by(self.f.addr) | read);
             self.i().local_get(L_C).call(fi).return_();
         } else if self.f.insns.iter().any(|i| i.addr == t) {
             return Err(Error(format!(
@@ -1339,7 +1380,7 @@ impl<'a> Emitter<'a> {
                 self.i().br_if(d);
             }
             S::Helper(h) => {
-                self.spill(false);
+                self.spill(0);
                 match h {
                     Helper::Cpuid => {
                         self.i().local_get(L_C).call(F_CPUID);
@@ -1352,7 +1393,7 @@ impl<'a> Emitter<'a> {
                         self.i().local_get(L_C).i32_const(code).call(F_STRING);
                     }
                 }
-                self.load_state(false);
+                self.load_state(0);
             }
             S::Fpu(op) => {
                 let (code, arg) = fpu_encode(op);
@@ -1366,9 +1407,9 @@ impl<'a> Emitter<'a> {
                 self.i().call(F_FPU);
             }
             S::Point(at) => {
-                self.spill(true);
+                self.spill(ALL_FLAGS);
                 self.i().local_get(L_C).i32_const(*at as i32).call(F_POINT);
-                self.load_state(true);
+                self.load_state(ALL_FLAGS);
             }
             S::Trap(why) => {
                 let n = self.trap_no;
@@ -1442,7 +1483,7 @@ impl<'a> Emitter<'a> {
             .local_get(L_C)
             .i32_load(mem(layout::MEM, 2))
             .local_set(L_M);
-        self.load_state(true);
+        self.load_state(ALL_FLAGS);
         let entry_case = self.cases[&entry];
         if entry_case != 0 {
             self.i().i32_const(entry_case as i32).local_set(L_PC);
@@ -1487,9 +1528,9 @@ impl<'a> Emitter<'a> {
                 Term::Call { target, ret } => {
                     if let Some(&fi) = self.cx.index.get(target) {
                         self.push_ret(*ret);
-                        self.spill(false);
+                        self.spill(0);
                         self.i().local_get(L_C).call(fi);
-                        self.load_state(self.cx.opts.flags_at_return);
+                        self.load_state(self.cx.returned_by(*target));
                     } else {
                         self.trap(ins.addr, trap::CALL, *target);
                     }
@@ -1500,10 +1541,10 @@ impl<'a> Emitter<'a> {
                     self.exact(target, W::B32);
                     self.i().local_set(t);
                     self.push_ret(*ret);
-                    self.spill(false);
+                    self.spill(0);
                     self.i().local_get(L_C).local_get(t).call(F_DISPATCH);
                     self.release(t, W::B32);
-                    self.load_state(self.cx.opts.flags_at_return);
+                    self.load_state(self.cx.after_indirect());
                     self.fall(next, next_emitted, ins.addr)?;
                 }
                 Term::Ret(n) => {
@@ -1513,14 +1554,14 @@ impl<'a> Emitter<'a> {
                         .i32_const(4 + i32::from(*n))
                         .i32_add()
                         .local_set(esp);
-                    self.spill(self.cx.opts.flags_at_return);
+                    self.spill(self.cx.returned_by(self.f.addr));
                     self.i().return_();
                 }
                 Term::JumpIndirect(t) => {
                     let s = self.scratch(W::B32);
                     self.exact(t, W::B32);
                     self.i().local_set(s);
-                    self.spill(true);
+                    self.spill(ALL_FLAGS);
                     self.i()
                         .local_get(L_C)
                         .local_get(s)

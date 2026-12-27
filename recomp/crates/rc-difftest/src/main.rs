@@ -139,6 +139,8 @@ fn real_main() -> Result<bool, String> {
     wasm_bundle.extend_from_slice(&(instances.len() as u32).to_le_bytes());
     for inst in &instances {
         let (funcs, entries) = cases::lift_functions(inst);
+        // As the programs are built; the start may be read by anything.
+        let flags = rc_ir::flags::analyze(&funcs, &[CODE].into());
         if wasm {
             let addrs: std::collections::BTreeSet<u32> = funcs.iter().map(|f| f.addr).collect();
             let wc = rc_emit_wasm::Compiler::new(
@@ -146,7 +148,8 @@ fn real_main() -> Result<bool, String> {
                 rc_emit_wasm::Options {
                     flags_at_return: true,
                 },
-            );
+            )
+            .with_flag_use(flags.clone());
             let compiled = funcs
                 .iter()
                 .map(|f| wc.compile(f))
@@ -157,8 +160,6 @@ fn real_main() -> Result<bool, String> {
             wasm_bundle.extend_from_slice(&module);
         }
         if let Some(cc) = &compiler {
-            // As the programs are built; the start may be read by anything.
-            let flags = rc_ir::flags::analyze(&funcs, &[CODE].into());
             let cc = cc.clone().with_flag_use(flags);
             let compiled = funcs
                 .iter()
