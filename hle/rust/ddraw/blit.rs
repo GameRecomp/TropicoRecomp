@@ -444,6 +444,10 @@ pub fn sum_of<'a>(rows: impl Iterator<Item = &'a [u8]>) -> u64 {
     })
 }
 
+/// A blit of so many pixels is worth waking the other cores for; each takes so many rows.
+const LARGE: usize = 500_000;
+const BLIT_ROWS: usize = 64;
+
 /// Copy rectangle `sr` of `s` onto rectangle `dr` of `d`, scaling by nearest neighbour if the
 /// sizes differ, skipping the colour key if there is one.
 pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
@@ -455,11 +459,12 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
     let inside = sr.l >= 0 && sr.r <= s.w as i32;
     // The columns of the destination rectangle that lie on the surface.
     let (x0, x1) = (0.max(-dr.l), dw.min((d.w as i32).saturating_sub(dr.l)));
-    for y in 0.max(-dr.t)..dh.min((d.h as i32).saturating_sub(dr.t)) {
+    let rows = 0.max(-dr.t)..dh.min((d.h as i32).saturating_sub(dr.t));
+    let row = |y: i32| {
         let dy = (dr.t + y) as u32;
         let sy = sr.t + (i64::from(y) * i64::from(sh) / i64::from(dh)) as i32;
         if sy < 0 || sy >= s.h as i32 {
-            continue;
+            return;
         }
         let sy = sy as u32;
         if same && dw == sw && inside && x0 < x1 {
@@ -476,7 +481,7 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
                         n * size as usize,
                     );
                 }
-                continue;
+                return;
             }
             if s.bpp == 16 {
                 // A keyed 16-bit row at its own size: the pixels not the key.
@@ -488,7 +493,7 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
                     for (t, p) in to.as_chunks_mut::<2>().0.iter_mut().zip(from) {
                         *t = if *p == k { *t } else { *p };
                     }
-                    continue;
+                    return;
                 }
                 for i in 0..n as u32 {
                     let p = ld16(from + 2 * i);
@@ -496,7 +501,7 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
                         st16(to + 2 * i, p);
                     }
                 }
-                continue;
+                return;
             }
         }
         for x in x0..x1 {
@@ -509,6 +514,20 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
                 d.put_pixel((dr.l + x) as u32, dy, v);
             }
         }
+    };
+    // A large picture on all cores, unless it is moved within a surface.
+    let ends = |s: &Surface| (s.pixels, s.pixels + s.h * s.pitch);
+    let (to, from) = (ends(d), ends(s));
+    let apart = to.1 <= from.0 || from.1 <= to.0;
+    let count = rows.len();
+    if apart && count * (x1 - x0).max(0) as usize >= LARGE {
+        parallel::run(count.div_ceil(BLIT_ROWS), &|i| {
+            let first = i * BLIT_ROWS;
+            let last = (first + BLIT_ROWS).min(count);
+            (rows.start + first as i32..rows.start + last as i32).for_each(row);
+        });
+    } else {
+        rows.for_each(row);
     }
 }
 

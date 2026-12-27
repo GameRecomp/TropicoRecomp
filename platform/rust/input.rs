@@ -626,6 +626,11 @@ fn translate(ev: &SDL_Event) -> Option<Event> {
                 e.kind = EV_QUIT;
                 Some(e)
             }
+            // What was drawn into textures is gone.
+            SDL_EVENT_RENDER_TARGETS_RESET | SDL_EVENT_RENDER_DEVICE_RESET => {
+                video().forget_texture();
+                None
+            }
             SDL_EVENT_MOUSE_MOTION => {
                 let m = ev.motion;
                 e.kind = EV_MOUSE_MOVE;

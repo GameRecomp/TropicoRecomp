@@ -12,6 +12,7 @@
 //! before anything else reads, writes or frees pixels.
 
 mod blit;
+pub use blit::sum_of;
 mod d3d;
 mod over;
 
@@ -111,6 +112,12 @@ struct Display {
     shown: Shown,
     frame: Vec<u32>,
     over: over::Over,
+    /// The primary surface as the window has it, if it is the whole picture.
+    whole: over::Over,
+    /// What of it moved since it was shown, as far as the program's patches know; and what is
+    /// drawn moved, but not yet on it.
+    moved: Option<over::Moved>,
+    moving: Option<over::Moved>,
     /// A frame waiting to be drawn, since when.
     pending: Option<u64>,
     frames: u32,
@@ -137,6 +144,9 @@ static DISPLAY: Mutex<Display> = Mutex::new(Display {
     },
     frame: Vec::new(),
     over: over::Over::new(),
+    whole: over::Over::new(),
+    moved: None,
+    moving: None,
     pending: None,
     frames: 0,
     extra_mode: (0, 0),
@@ -450,6 +460,25 @@ impl Display {
             self.draw_32(&s, now);
             return;
         }
+        if s.bpp == 16 && s.masks[1] == 0x07e0 {
+            // Only what changed, straight into the frame that the platform keeps.
+            let (w, h) = (s.w as i32, s.h as i32);
+            let (frame, same) = rc_platform::kept_frame(w, h);
+            if !same {
+                self.whole.forget();
+            }
+            let moved = self.moved.take();
+            let change = self.whole.update_whole(&s, frame, moved);
+            let is_same = change.parts.is_empty() && change.moved.is_empty();
+            if is_same && now - self.shown.at < SAME_FRAME_MS {
+                rc_platform::frame_unchanged();
+                return;
+            }
+            self.shown.pixels.clear();
+            rc_platform::present_change(w, h, &change);
+            self.shown.at = now;
+            return;
+        }
         if self.same_as_shown(&s) && now - self.shown.at < SAME_FRAME_MS {
             rc_platform::frame_unchanged();
             return;
@@ -546,6 +575,9 @@ fn present() {
             return;
         }
         d.frames += 1;
+        if let Some((area, by)) = d.moving.take() {
+            d.moved = Some(further(d.moved, area, by));
+        }
         thread::work();
         let now = clock::peek_ms();
         let since = *d.pending.get_or_insert(now);
@@ -575,6 +607,18 @@ fn present_if_primary(o: usize) {
 }
 
 // ---- for the other modules ----
+
+/// What was just drawn in this area (left, top, right, bottom, all inside) of the next picture
+/// is what was there, moved so far (right, down). Only a hint: pixels that are not are sent.
+pub fn moved(area: [i32; 4], by: (i32, i32)) {
+    let mut d = display();
+    d.moving = Some(further(d.moving, area, by));
+}
+
+fn further(before: Option<over::Moved>, area: [i32; 4], by: (i32, i32)) -> over::Moved {
+    let (x, y) = before.map_or((0, 0), |m| m.1);
+    (area, (x + by.0, y + by.1))
+}
 
 /// The display mode (0 x 0 before one is set).
 #[no_mangle]

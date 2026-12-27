@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The window: the game's frame in a streaming texture, scaled as the display settings say (as
+//! The window: the game's frame in a texture, scaled as the display settings say (as
 //! large as fits, or by a whole number; sharp or smooth), the mouse cursor, and the last frame
 //! for screenshots.
 
@@ -14,8 +14,21 @@ use crate::{cursor, settings};
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, CString};
 use std::path::PathBuf;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
+
+/// A part of the frame: x, y, width, height.
+pub type Area = (i32, i32, i32, i32);
+
+/// What is new in a frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change {
+    /// These parts are the last frame's from elsewhere, and how far they came (right, down).
+    pub moved: Vec<Area>,
+    pub by: (i32, i32),
+    /// These have new pixels.
+    pub parts: Vec<Area>,
+}
 
 struct Cursor {
     pixels: Vec<u32>,
@@ -32,6 +45,8 @@ pub(crate) struct Video {
     pub window: *mut SDL_Window,
     pub renderer: *mut SDL_Renderer,
     texture: *mut SDL_Texture,
+    /// Another one, for the frame to be moved into; null before the first time.
+    other: *mut SDL_Texture,
     pub frame: (i32, i32),
     pub display: Display,
     title: String,
@@ -41,6 +56,10 @@ pub(crate) struct Video {
     icon: Option<(&'static [u8], i32)>,
     last: Vec<u32>,
     last_size: (i32, i32),
+    /// The last frame came by [`present_change`].
+    in_parts: bool,
+    /// The texture does not hold the last frame.
+    stale: bool,
     area_override: (i32, i32),
     /// The proportions of the picture the program stretches into its next frame.
     picture: Option<(u32, u32)>,
@@ -128,6 +147,7 @@ pub(crate) fn video() -> &'static mut Video {
         window: null_mut(),
         renderer: null_mut(),
         texture: null_mut(),
+        other: null_mut(),
         frame: (640, 480),
         display: Display::default(),
         title: "recomp".into(),
@@ -143,6 +163,8 @@ pub(crate) fn video() -> &'static mut Video {
         },
         last: Vec::new(),
         last_size: (0, 0),
+        in_parts: false,
+        stale: true,
         area_override: (0, 0),
         picture: None,
         shown: Vec::new(),
@@ -250,8 +272,10 @@ impl Video {
     fn make_texture(&mut self) -> bool {
         // SAFETY: our renderer and its texture.
         unsafe {
-            if !self.texture.is_null() {
-                SDL_DestroyTexture(self.texture);
+            for texture in [self.texture, std::mem::replace(&mut self.other, null_mut())] {
+                if !texture.is_null() {
+                    SDL_DestroyTexture(texture);
+                }
             }
             self.texture = SDL_CreateTexture(
                 self.renderer,
@@ -261,7 +285,100 @@ impl Video {
                 self.frame.1,
             );
         }
+        self.stale = true;
         !self.texture.is_null() && self.apply_presentation()
+    }
+
+    /// A texture of the frame's size that can be drawn into.
+    fn make_target(&self) -> *mut SDL_Texture {
+        let (w, h) = self.frame;
+        // SAFETY: our renderer.
+        unsafe {
+            SDL_CreateTexture(
+                self.renderer,
+                SDL_PIXELFORMAT_XRGB8888,
+                SDL_TEXTUREACCESS_TARGET,
+                w,
+                h,
+            )
+        }
+    }
+
+    /// The texture's pixels are lost.
+    pub(crate) fn forget_texture(&mut self) {
+        self.stale = true;
+    }
+
+    /// Moves parts of the texture's picture, on the graphics card. False: it is as it was.
+    fn move_parts(&mut self, parts: &[Area], by: (i32, i32)) -> bool {
+        if self.other.is_null() {
+            self.other = self.make_target();
+        }
+        let (old, new) = (self.texture, self.other);
+        // SAFETY: our renderer and its textures, null or not.
+        unsafe {
+            if new.is_null() || !SDL_SetRenderTarget(self.renderer, new) {
+                return false;
+            }
+            let copied = SDL_SetTextureScaleMode(old, SDL_SCALEMODE_NEAREST)
+                && SDL_SetTextureBlendMode(old, SDL_BLENDMODE_NONE)
+                && SDL_RenderTexture(self.renderer, old, null(), null());
+            let moved = copied
+                && parts.iter().all(|&(x, y, w, h)| {
+                    let to = SDL_FRect {
+                        x: x as f32,
+                        y: y as f32,
+                        w: w as f32,
+                        h: h as f32,
+                    };
+                    let from = SDL_FRect {
+                        x: (x - by.0) as f32,
+                        y: (y - by.1) as f32,
+                        ..to
+                    };
+                    SDL_RenderTexture(self.renderer, old, &from, &to)
+                });
+            SDL_SetRenderTarget(self.renderer, null_mut());
+            if moved {
+                // The first one was for the processor to write; it goes, and the next is made.
+                let properties = SDL_GetTextureProperties(old);
+                let access = SDL_GetNumberProperty(properties, SDL_PROP_TEXTURE_ACCESS_NUMBER, 0);
+                if access == i64::from(SDL_TEXTUREACCESS_TARGET.0) {
+                    self.other = old;
+                } else {
+                    self.other = null_mut();
+                    SDL_DestroyTexture(old);
+                }
+                self.texture = new;
+            }
+            self.apply_presentation();
+            moved
+        }
+    }
+
+    /// The kept frame, or what is new of it, into the texture, which is of its size.
+    fn send(&mut self, change: Option<&Change>) {
+        let (width, height) = self.frame;
+        let whole = [(0, 0, width, height)];
+        let parts = match change {
+            Some(c) if !self.stale && (c.moved.is_empty() || self.move_parts(&c.moved, c.by)) => {
+                &c.parts[..]
+            }
+            _ => &whole,
+        };
+        for &(x, y, w, h) in parts {
+            let within = x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height;
+            let last = y as usize * width as usize + x as usize;
+            let end = last + (h.max(1) - 1) as usize * width as usize + w as usize;
+            if !within || end > self.last.len() {
+                continue;
+            }
+            let part = SDL_Rect { x, y, w, h };
+            let from = &self.last[last..];
+            // SAFETY: our texture, and the pixels of a part inside it.
+            unsafe { SDL_UpdateTexture(self.texture, &part, from.as_ptr().cast(), width * 4) };
+        }
+        self.stale = false;
     }
 
     /// Points (the cursor's unit) per frame pixel, and pixels per point.
@@ -787,7 +904,8 @@ pub fn present(pixels: &[u32], width: i32, height: i32, pitch: i32) {
     for row in pixels.chunks(p).take(h) {
         v.last.extend_from_slice(&row[..w]);
     }
-    show_kept(width, height);
+    v.in_parts = false;
+    show_kept(width, height, None);
 }
 
 /// As [`present`] for a whole frame without gaps between its rows, but `frame` is kept itself
@@ -796,8 +914,29 @@ pub fn present_swap(frame: &mut Vec<u32>, width: i32, height: i32) {
     if width <= 0 || height <= 0 || frame.len() != width as usize * height as usize {
         return;
     }
-    std::mem::swap(&mut video().last, frame);
-    show_kept(width, height);
+    let v = video();
+    std::mem::swap(&mut v.last, frame);
+    v.in_parts = false;
+    show_kept(width, height, None);
+}
+
+/// The frame kept, for the caller to change into the next one of this size ([`present_change`]),
+/// and whether it is still the one that the last call of that showed.
+pub fn kept_frame(width: i32, height: i32) -> (&'static mut [u32], bool) {
+    let v = video();
+    let size = width.max(0) as usize * height.max(0) as usize;
+    let same = v.in_parts && v.last_size == (width, height) && v.last.len() == size;
+    if !same {
+        v.last.resize(size, 0);
+    }
+    (&mut v.last, same)
+}
+
+/// Show the frame changed in [`kept_frame`].
+pub fn present_change(width: i32, height: i32, change: &Change) {
+    let v = video();
+    v.in_parts = true;
+    show_kept(width, height, Some(change));
 }
 
 /// The frame's size, as the program set it.
@@ -1051,11 +1190,12 @@ impl Video {
     }
 }
 
-/// The kept frame, of this size, onto the window.
-fn show_kept(width: i32, height: i32) {
+/// The kept frame, of this size, onto the window; of it only the change is new, if given.
+fn show_kept(width: i32, height: i32, change: Option<&Change>) {
     let v = video();
     v.last_size = (width, height);
     if v.renderer.is_null() || (width, height) != v.frame {
+        v.stale = true;
         return;
     }
     timing::set_on(v.display.overlay > 1);
@@ -1067,15 +1207,10 @@ fn show_kept(width: i32, height: i32) {
             v.size_canvas();
         }
     }
-    // SAFETY: our texture of the frame's size, and that many pixels.
+    // SAFETY: our renderer.
     timing::within(Part::Present, || unsafe {
         v.choose_view();
-        SDL_UpdateTexture(
-            v.texture,
-            std::ptr::null(),
-            v.last.as_ptr().cast(),
-            width * 4,
-        );
+        v.send(change);
         SDL_SetRenderDrawColor(v.renderer, 0, 0, 0, 255);
         SDL_RenderClear(v.renderer);
         v.copy_view();
@@ -1186,14 +1321,9 @@ pub(crate) fn render_last() {
     if v.renderer.is_null() || v.texture.is_null() || v.last_size != v.frame {
         return;
     }
-    // SAFETY: our texture of the frame's size, and that many pixels.
+    // SAFETY: our renderer.
     unsafe {
-        SDL_UpdateTexture(
-            v.texture,
-            std::ptr::null(),
-            v.last.as_ptr().cast(),
-            v.frame.0 * 4,
-        );
+        v.send(None);
         v.copy_view();
     }
 }
