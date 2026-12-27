@@ -92,7 +92,7 @@ island generator never finished.
 A tile of another kind of ground is drawn over the first with two textures: the ground, and a mask of the same size
 (64 x 64) whose alpha fades it out. The vertices have one set of coordinates (format `0x1c4`), and the game never sets
 the second stage's coordinate set, whose default is the second one. By the letter of Direct3D the mask is then read at
-(0, 0) all over: hard, jagged tiles, as they were up to 1.0.0. The masks are made for the tile's own coordinates, so a set
+(0, 0) all over: hard, jagged tiles. The masks are made for the tile's own coordinates, so a set
 the vertices do not have is now read as their last one (`d3d/vertex.rs`). On the graphics hardware the ground and its mask
 are put together into one texture (`d3d/hardware.rs`).
 

@@ -1,22 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- **Faster**, measured from 1.0.0 in a new game at 1920 x 1080, without a graphics card (its work was done by the
-  processor), in milliseconds a frame:
-
-  | | Linux x86-64 | Firefox |
-  |---|---|---|
-  | Tropico | 32.9 -> 12.3 | 55 -> 29 |
-  | Tropico 2 | 30.3 -> 18.3 | 57 -> 37 |
-  | Tropico 2, scrolling | 37.5 -> 15.4 | 133 -> 31 |
-
-  Tropico's ground and sprites are drawn by our own code, to the same pixels, and on all cores (here 8; in a browser on
-  one): the larger the window, the more it helps. Tropico 2's world stays on the graphics card while the map scrolls, in
-  fewer draw calls. Translated code computes fewer flags, and does its floating point itself. Not measured on other
-  systems, with a real graphics card, or in a large late game. Games are translated again at their next start.
-- **Fixed in Tropico 2**: sand, grass and water met in hard, jagged tiles; the borders are soft now, as the game means them.
-
 ## 1.0.0 (2026-12-27)
 
 One program for both games, and Rust throughout.
@@ -34,7 +17,20 @@ One program for both games, and Rust throughout.
 - **Filters** for enlarging the picture: pixel exact, smooth, bicubic, Lanczos, xBR, FSR, scanlines, CRT.
 - **Gamepad**: pointer, clicks, scrolling, wheel and the menu.
 - **Screenshots** as PNG (Print or F11), a choice of the pointer's size.
-- **Faster**: vector instructions for MMX, block copies, fewer flags computed, frames shown without a copy.
+- **Faster**: vector instructions for MMX, block copies, fewer flags computed, floating point in place, frames shown
+  without a copy. Tropico's ground and sprites are drawn by our own code, to the same pixels, and on all cores (in a browser
+  on one): the larger the window, the more it helps. Tropico 2's world stays on the graphics card while the map scrolls,
+  in fewer draw calls. What the last round of this work brought (from commit 44dd500), in milliseconds a frame, in a new
+  game at 1920 x 1080 on 8 cores without a graphics card (its work was done by the processor):
+
+  | | Linux x86-64 | Firefox |
+  |---|---|---|
+  | Tropico | 32.9 -> 12.3 | 55 -> 29 |
+  | Tropico 2 | 30.3 -> 18.3 | 57 -> 37 |
+  | Tropico 2, scrolling | 37.5 -> 15.4 | 133 -> 31 |
+
+  Not measured on other systems, with a real graphics card, or in a large late game.
+- **Fixed in Tropico 2**: sand, grass and water met in hard, jagged tiles; the borders are soft now, as the game means them.
 - **Fixed in Tropico 2**: the view of a chosen building was black on large screens, and the map could not be dragged then.
 - **Fixed in Tropico**: the credits crashed at resolutions beyond the game's own.
 - Touch works as before.

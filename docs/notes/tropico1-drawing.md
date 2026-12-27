@@ -72,7 +72,7 @@ bright pieces were still the game's, a view was drawn in 30 parts, and little wa
 A temporary build ran the game's routine and ours for every call, from the same screen, and compared all rows the piece
 can reach: 1.7 million calls in a new game at 1920 x 1080, with scrolling, none different. Triangles with
 `[0x0061638c]` and sprites with `[0x00613080]` set did not come up. Pictures at each zoom and with the map turned
-are the same as those of 1.0.0.
+are the same as those from before.
 
 For the bands, a temporary build noted a checksum of the surface after each painting, once with every piece drawn at
 once and by the game's own two routines for equally bright pieces, once as it is now: 14,810 paintings in four runs (new
