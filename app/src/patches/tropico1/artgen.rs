@@ -22,6 +22,8 @@ use std::io::Read;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
+use rc_runtime::hostfs;
+
 // Bytes
 
 fn u16_at(d: &[u8], at: usize) -> Option<u16> {
@@ -859,12 +861,14 @@ impl Index {
                 continue;
             };
             any = true;
+            hostfs::prefetch(&file, 0, 8);
             let mut head = [0; 8];
             file.read_exact(&mut head).ok()?;
             if u32_at(&head, 0)? != ARCHIVE_MAGIC {
                 continue;
             }
             let size = ARCHIVE_RECORD as u64 * u64::from(u32_at(&head, 4)?);
+            hostfs::prefetch(&file, 8, size);
             let mut table = Vec::new();
             file.take(size).read_to_end(&mut table).ok()?;
             if table.len() as u64 != size {

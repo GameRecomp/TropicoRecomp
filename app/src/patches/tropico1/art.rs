@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rc_runtime::clock::ticks_ms;
+use rc_runtime::hostfs;
 
 use super::artgen::{self, Asset, Entry, Index};
 
@@ -49,6 +50,7 @@ impl<'a> Archives<'a> {
         };
         let len = max.min(entry.size as usize);
         file.seek(SeekFrom::Start(u64::from(entry.offset))).ok()?;
+        hostfs::prefetch(file, entry.offset.into(), len as u64);
         let mut bytes = Vec::new();
         file.take(len as u64).read_to_end(&mut bytes).ok()?;
         (bytes.len() == len).then_some(bytes)
@@ -135,7 +137,7 @@ fn make_set(
         log(&format!("art: no archives in {}", data.display()));
         return None;
     };
-    let Ok(exe) = fs::read(exe) else {
+    let Ok(exe) = hostfs::read(exe) else {
         log("art: cannot read the names of the art");
         return None;
     };
