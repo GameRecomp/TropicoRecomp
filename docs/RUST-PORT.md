@@ -40,9 +40,28 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | 5141413, 0f4dd82, ccf439d, 012e3ea, e51da2f | Buttons in Cultures' options windows | Not applicable; the menu opens with F12, a gamepad or the start screen |
 | 9f67919 | Dragging the map | Tropico has its own |
 | 6126128, 1be4075, 6cedd78, b6af49e, b06daee, b2b0648, 9e981c8 | Resolution as a factor of the window, interface scale, window's least size | Taken, with an interface size on top (below) |
-| b44788f | Original faults, limits, intro skip, pointer size, screenshots | Pointer size and screenshots taken; faults and limits are Cultures' |
+| b44788f | Original faults, limits, intro skip, pointer size, screenshots | Intro skip, pointer size and screenshots taken; faults and limits are Cultures' |
 | 85d686a, 4a3d52d, 0414355, 87e33a0 | Upscaling filters, smoothed pointer, on-screen keyboard, menu languages | Taken |
 | 15437dc | Touch and pen gestures | Not taken, by decision |
 | a279efe | The wheel's direction | Not applicable: right here already |
 | d2a119e, eb33ae0, 824d5e0, 5302a83, a1e9031, 1c698ec, 87de35f, 32551f7, 30379d0 | Documents, merge | Written anew for Tropico |
 
+## What was checked
+
+"The same" means the picture of the scenario's last frame against the C version's, byte for byte.
+
+| Where | What | Result |
+|---|---|---|
+| Linux, x86-64 | `tropico1` boot, menu, submenu; `tropico2` newgame | Pass, the pictures the same. The API traces differ in harmless calls |
+| | `tropico1` newgame | Reaches its end; walkers and clouds differ by about 10,000 pixels. The C program does not repeat its own picture either: whether music plays depends on the sound device |
+| | Both games from their installers, the start screen, its settings, intro skip, the AppImage | Work |
+| | `rc-difftest` | 21,360 of 21,360 states agree, translated natively and to WebAssembly |
+| Windows, x86-64 | `tropico1` menu, `tropico2` newgame, under Wine | The same. Not run on Windows itself |
+| Browser | Firefox: both games added from their installers and played into a new game, the settings over it | Work. Other browsers not tried |
+| Linux, ARM64 | `tropico1` menu, emulated | The same |
+| | `tropico2` newgame, emulated | Not confirmed: the run ended without a picture, and was not looked into |
+| Android | The package builds and is signed | Not run |
+| macOS; Windows on ARM | Type checks | Not built or run |
+
+The runs found faults that no compiler had: a stack too small on Windows and Android, installers' names with doubled
+braces, and loops the recompiler had split into functions, which filled a browser's stack.
