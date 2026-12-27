@@ -160,6 +160,34 @@ unsafe extern "C" fn worker(cpu: *mut Cpu) {
     c.r[ESP] += 8; // ret 4
 }
 
+fn patches() {
+    unsafe extern "C" fn one(_: *mut Cpu) {}
+    unsafe extern "C" fn two(c: *mut Cpu) {
+        (*c).r[EAX] = 2;
+    }
+    static TABLE: [FnEntry; 1] = [FnEntry {
+        addr: 0x0040_2000,
+        f: one,
+    }];
+    let at = |addr| dispatch::lookup(addr).map(|f| f as usize);
+    let (one, two) = (one as dispatch::GuestFn, two as dispatch::GuestFn);
+    dispatch::clear_lifted();
+    assert!(dispatch::add_lifted(&TABLE));
+    // Found again, also by an address in the same place; then a patch counts, and its like.
+    assert_eq!(at(0x0040_2000), Some(one as usize));
+    assert_eq!(at(0x0040_2000), Some(one as usize));
+    assert_eq!(at(0x0140_2100), None);
+    assert!(dispatch::hook(0x0040_2000, two).is_none());
+    assert_eq!(at(0x0040_2000), Some(two as usize));
+    let before = dispatch::hook(0x0040_2000, one).map(|f| f as usize);
+    assert_eq!(
+        (before, at(0x0040_2000)),
+        (Some(two as usize), Some(one as usize))
+    );
+    let lifted = dispatch::lookup_lifted(0x0040_2000).map(|f| f as usize);
+    assert_eq!(lifted, Some(one as usize));
+}
+
 fn threads() {
     static TABLE: [FnEntry; 1] = [FnEntry {
         addr: 0x0040_1000,
@@ -204,5 +232,6 @@ fn runtime() {
     memory();
     allocations();
     floating_point();
+    patches();
     threads();
 }

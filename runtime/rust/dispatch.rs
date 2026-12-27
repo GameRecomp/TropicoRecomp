@@ -5,7 +5,8 @@
 use crate::cpu::{Cpu, ESP};
 use crate::log::fatal;
 use crate::{clock, imports, mem};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 /// Lifted code and HLE functions alike.
@@ -25,7 +26,7 @@ const POINTS: usize = 4096;
 
 struct Registry {
     tables: Vec<&'static [FnEntry]>,
-    hooks: Vec<(u32, GuestFn)>,
+    hooks: Vec<&'static FnEntry>,
     points: Vec<(u32, GuestFn)>,
 }
 
@@ -47,6 +48,22 @@ fn write() -> std::sync::RwLockWriteGuard<'static, Registry> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The entries found last, by some bits of their address: tens of thousands of calls a frame go
+/// to a few hundred functions. Filled with the registry held for reading, emptied with it held
+/// for writing.
+const FOUND: usize = 4096;
+static LAST: [AtomicPtr<FnEntry>; FOUND] = [const { AtomicPtr::new(null_mut()) }; FOUND];
+
+fn place(addr: u32) -> &'static AtomicPtr<FnEntry> {
+    &LAST[(addr ^ addr >> 12) as usize % FOUND]
+}
+
+fn forget() {
+    for p in &LAST {
+        p.store(null_mut(), Ordering::Release);
+    }
+}
+
 /// Called before every indirect transfer (tracing).
 pub type CallHook = unsafe extern "C" fn(*mut Cpu, u32);
 static CALL_HOOK: AtomicUsize = AtomicUsize::new(0);
@@ -57,7 +74,9 @@ pub fn set_call_hook(hook: Option<CallHook>) {
 
 /// Forget the lifted tables.
 pub fn clear_lifted() {
-    write().tables.clear();
+    let mut r = write();
+    r.tables.clear();
+    forget();
 }
 
 /// Add one lifted binary's table (sorted by address); false if there is no room.
@@ -67,20 +86,25 @@ pub fn add_lifted(table: &'static [FnEntry]) -> bool {
         return false;
     }
     r.tables.push(table);
+    forget();
     true
 }
 
 /// Run `wrapper` in place of the lifted function at `addr`; the wrapper registered before.
 pub fn hook(addr: u32, wrapper: GuestFn) -> Option<GuestFn> {
     let mut r = write();
-    if let Some(h) = r.hooks.iter_mut().find(|h| h.0 == addr) {
-        return Some(std::mem::replace(&mut h.1, wrapper));
-    }
-    if r.hooks.len() == HOOKS {
-        fatal("too many patches");
-    }
-    r.hooks.push((addr, wrapper));
-    None
+    // Kept for good: a thread may be reading the one before.
+    let new: &FnEntry = Box::leak(Box::new(FnEntry { addr, f: wrapper }));
+    let before = match r.hooks.iter().position(|h| h.addr == addr) {
+        Some(i) => Some(std::mem::replace(&mut r.hooks[i], new).f),
+        None if r.hooks.len() == HOOKS => fatal("too many patches"),
+        None => {
+            r.hooks.push(new);
+            None
+        }
+    };
+    forget();
+    before
 }
 
 /// Run `f` before the instruction at `addr` (the manifest's patch points).
@@ -108,12 +132,13 @@ pub unsafe fn point(c: *mut Cpu, addr: u32) {
     }
 }
 
-fn in_tables(r: &Registry, addr: u32) -> Option<GuestFn> {
-    r.tables.iter().find_map(|t| {
+fn in_tables(r: &Registry, addr: u32) -> Option<&'static FnEntry> {
+    let find = |t: &&'static [FnEntry]| {
         t.binary_search_by_key(&addr, |e| e.addr)
             .ok()
-            .map(|i| t[i].f)
-    })
+            .map(|i| &t[i])
+    };
+    r.tables.iter().find_map(find)
 }
 
 /// Every lifted function: its guest address and host code.
@@ -127,16 +152,21 @@ pub fn lifted_functions() -> Vec<(u32, GuestFn)> {
 
 /// The lifted function at `addr`, not its wrapper.
 pub fn lookup_lifted(addr: u32) -> Option<GuestFn> {
-    in_tables(&read(), addr)
+    in_tables(&read(), addr).map(|e| e.f)
 }
 
 pub fn lookup(addr: u32) -> Option<GuestFn> {
+    // SAFETY: null, or an entry of a table or a patch, which stay for good.
+    if let Some(e) = unsafe { place(addr).load(Ordering::Acquire).as_ref() } {
+        if e.addr == addr {
+            return Some(e.f);
+        }
+    }
     let r = read();
-    r.hooks
-        .iter()
-        .find(|h| h.0 == addr)
-        .map(|h| h.1)
-        .or_else(|| in_tables(&r, addr))
+    let hook = r.hooks.iter().copied().find(|h| h.addr == addr);
+    let e = hook.or_else(|| in_tables(&r, addr))?;
+    place(addr).store(std::ptr::from_ref(e).cast_mut(), Ordering::Release);
+    Some(e.f)
 }
 
 /// Call the guest function at `target` (lifted code or an import).
@@ -149,10 +179,13 @@ pub unsafe fn dispatch(c: *mut Cpu, target: u32) {
         // SAFETY: only `set_call_hook` stores here.
         (std::mem::transmute::<usize, CallHook>(h))(c, target);
     }
-    if let Some(f) = lookup(target) {
-        return f(c);
+    let import = imports::known(target);
+    if import.is_none() {
+        if let Some(f) = lookup(target) {
+            return f(c);
+        }
     }
-    match imports::resolve(target) {
+    match import.or_else(|| imports::resolve(target)) {
         Some(f) => crate::timing::within(crate::timing::Part::Windows, || f(c)),
         None => {
             (*c).eip = target;

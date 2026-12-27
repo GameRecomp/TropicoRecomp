@@ -7,7 +7,7 @@ use crate::cpu::{Cpu, EAX, ESP};
 use crate::dispatch::{dispatch, GuestFn};
 use crate::log::fatal;
 use crate::mem;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub const BASE: u32 = 0xf000_0000;
@@ -35,6 +35,22 @@ static IMPORTS: Mutex<Imports> = Mutex::new(Imports {
 static TRACE: AtomicBool = AtomicBool::new(false);
 /// The import being called, for the generic stubs.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+/// The functions of the slots called so far, for the next call: null for one not called yet, or
+/// where each call needs a look ([`stop_check`]).
+static KNOWN: [AtomicPtr<()>; MAX] = [const { AtomicPtr::new(std::ptr::null_mut()) }; MAX];
+
+/// The function at a reserved address, if it needs no look at its slot.
+#[inline]
+pub fn known(addr: u32) -> Option<GuestFn> {
+    let off = addr.wrapping_sub(BASE);
+    if off % STRIDE != 0 || TRACE.load(Ordering::Relaxed) {
+        return None;
+    }
+    let f = KNOWN.get((off / STRIDE) as usize)?.load(Ordering::Acquire);
+    // SAFETY: null, or a function `resolve` put there.
+    (!f.is_null()).then(|| unsafe { std::mem::transmute::<*mut (), GuestFn>(f) })
+}
 
 fn imports() -> MutexGuard<'static, Imports> {
     IMPORTS
@@ -122,8 +138,8 @@ pub fn set_trace(on: bool) {
 }
 
 /// `RC_STOP_AT=DLL!name`: end the run, successfully, at the first call of an import (scripted
-/// runs use it as their goal).
-fn stop_check(s: &Slot) {
+/// runs use it as their goal). Whether there is such a goal.
+fn stop_check(s: &Slot) -> bool {
     static STOP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     let stop = STOP.get_or_init(|| std::env::var("RC_STOP_AT").ok());
     if let Some((dll, name)) = stop.as_deref().and_then(|s| s.split_once('!')) {
@@ -132,6 +148,7 @@ fn stop_check(s: &Slot) {
             crate::process::exit(0);
         }
     }
+    stop.is_some()
 }
 
 /// What the dispatcher runs for `addr`; `None` if it is no import address.
@@ -139,11 +156,16 @@ pub fn resolve(addr: u32) -> Option<GuestFn> {
     let i = imports();
     let k = slot_of(&i, addr)?;
     CURRENT.store(k, Ordering::Relaxed);
-    stop_check(&i.slots[k]);
+    let goal = stop_check(&i.slots[k]);
     Some(match i.slots[k].f {
         None => unimplemented,
         Some(_) if TRACE.load(Ordering::Relaxed) => traced,
-        Some(f) => f,
+        Some(f) => {
+            if !goal {
+                KNOWN[k].store(f as *mut (), Ordering::Release);
+            }
+            f
+        }
     })
 }
 
