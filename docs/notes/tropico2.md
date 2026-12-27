@@ -83,7 +83,16 @@ island generator never finished.
   when it differs. It differs from the
   rasteriser in single pixels at tiles' edges. At 1920x1080 (in a virtual
   machine, virgl) a pass takes about 27 ms (28 ms of the processor)
-  instead of 45 (208 ms). Not known: whether the game ever reads its back
+  instead of 45 (208 ms).
+  Two things keep a frame at 2560x1440 at about 13 ms there (28 before):
+  the pixels here that lie over the picture are compared with what the
+  hardware has of them, in tiles of 128x32 on all cores, and only the parts
+  that differ are converted and sent (`ddraw/over.rs`); and textures of up to
+  256x256 whose coordinates stay within them share a few large ones
+  (`d3d/atlas.rs`, each with its edge pixels repeated around it), so that a
+  queue takes a few draw calls instead of one for nearly every quad (2,255).
+  Texels at tiles' borders differ from separate textures' by rounding (0.2 %
+  of the pixels). Not known: whether the game ever reads its back
   buffer through a lock (it locks it through one function, `0x008b5085`,
   without saying); it would read the key colour.
 

@@ -10,6 +10,7 @@
 //! objects are behind their lock, which is taken for a moment each time ([`surface`],
 //! [`with_surface`]) and never held while drawing.
 
+mod atlas;
 mod format;
 mod hardware;
 mod queue;
