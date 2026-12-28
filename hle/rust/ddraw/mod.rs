@@ -13,7 +13,9 @@
 
 mod blit;
 pub use blit::sum_of;
+pub use enlarge::Place;
 mod d3d;
+mod enlarge;
 mod over;
 
 use crate::api::*;
@@ -130,6 +132,9 @@ struct Display {
     added_modes: Vec<(u32, u32)>,
     stretch: (u32, u32),
     widen: u32,
+    /// The surface as large as the screen that was last drawn on, but for the primary one.
+    composed: usize,
+    enlarged: enlarge::Enlarged,
 }
 
 static DISPLAY: Mutex<Display> = Mutex::new(Display {
@@ -159,6 +164,8 @@ static DISPLAY: Mutex<Display> = Mutex::new(Display {
     added_modes: Vec::new(),
     stretch: (0, 0),
     widen: 0,
+    composed: 0,
+    enlarged: enlarge::Enlarged::new(),
 });
 
 /// Never held while guest code, the windows or the script run.
@@ -416,6 +423,13 @@ impl Display {
         &mut self.objects[o].as_mut().expect("this").s
     }
 
+    /// Something is drawn on a surface.
+    fn drawn_on(&mut self, o: usize, s: &Surface) {
+        if o != self.primary && (s.w, s.h) == (self.w, self.h) {
+            self.composed = o;
+        }
+    }
+
     fn palette_of(&self, s: &Surface) -> Option<&[u32; 256]> {
         self.objects.get(s.palette)?.as_ref()?.rgb.as_deref()
     }
@@ -671,6 +685,26 @@ pub extern "C" fn rc_ddraw_stretch_next(width: u32, range: u32) {
 #[no_mangle]
 pub extern "C" fn rc_ddraw_widen_next(width: u32) {
     display().widen = width;
+}
+
+/// The picture the program has just drawn at the top left of its screen, at its size, is shown
+/// larger at a place, and darkened around it; false if it could not be.
+pub fn enlarge(place: Place) -> bool {
+    d3d::flush();
+    let mut d = display();
+    let o = d.composed;
+    let screen = (d.w, d.h);
+    let Some(s) = d.at(o).filter(|x| x.kind == Kind::Surface).map(|x| x.s) else {
+        return false;
+    };
+    if (s.w, s.h) != screen || !d.enlarged.show(&s, place) {
+        return false;
+    }
+    if let Some(x) = d.at(o) {
+        x.s.changed();
+        x.s.world = false; // all of it is covered
+    }
+    true
 }
 
 /// An off-screen surface of the display's format (a movie stream's frames): its guest
@@ -1096,6 +1130,7 @@ stdcall! {
             let mut d = display();
             d.surface_mut(this).changed();
             let (o, dst) = d.surface(this);
+            d.drawn_on(o, &dst);
             let mut dr = Rect::read(drp, &dst);
             let whole = dst.whole(dr);
             if flags & DDBLT_COLORFILL != 0 {
@@ -1146,6 +1181,7 @@ stdcall! {
             let mut d = display();
             d.surface_mut(this).changed();
             let (o, dst) = d.surface(this);
+            d.drawn_on(o, &dst);
             let Some(src) = d.index(source, Kind::Surface).and_then(|i| d.at(i).map(|x| x.s)) else {
                 return DDERR_INVALIDPARAMS;
             };

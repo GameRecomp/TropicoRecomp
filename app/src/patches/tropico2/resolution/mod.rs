@@ -18,13 +18,15 @@
 //!   from the start, and the lookup finds them whatever the size wanted is now.
 //! - The HUD's and the world's part of the game screen: [`hud`].
 //! - Dialogs in the middle, and the pointer over what is drawn elsewhere: [`dialogs`].
-//! - The settings' graphics page has no resolution and no full screen, which the settings menu
-//!   has, and the 3D mode's choice there becomes the filter's: [`pages`].
+//! - The strategic map as large as fits: [`chart`].
+//! - The settings' graphics page has no resolution, full screen and 3D mode; the settings menu
+//!   has the first two and the filter: [`pages`].
 //!
 //! The settings' resolution gives the size wanted: a size, the window's or the screen's,
 //! following it, or none for the game's own; `game_scale` the scale and `filter` the filter. What
 //! the game does at each place is in docs/notes/tropico2-resolution.md.
 
+mod chart;
 mod dialogs;
 mod hud;
 mod pages;

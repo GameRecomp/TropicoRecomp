@@ -10,7 +10,7 @@
 //! places and rectangles are moved while they are drawn, and back after), and the pointer over
 //! them is moved back by as much for the program. The HUD's part is drawn lower the same way.
 
-use rc_hle::api::{Global, ld32, ret, st32};
+use rc_hle::api::{Global, arg, ld32, ret, st32};
 use rc_hle::user32::input;
 use rc_runtime::cpu::ECX;
 
@@ -18,6 +18,7 @@ use super::super::{
     W_HEIGHT, W_PLACE, W_RECT, W_WIDTH, children, guest_fns, hook, int, is_shown, original, parent,
     rect, with_parents,
 };
+use super::chart;
 use super::hud::{self, HUD, place};
 use super::sizes::{STOCK, slot_of};
 use super::split;
@@ -28,6 +29,9 @@ const TREE_DRAW: u32 = 0x008d_e6e0;
 /// The game's hit test (thiscall on a window: x and y; returns the window that gets the mouse
 /// there, or 0; the game also asks windows in the HUD, such as its bar, directly).
 const HIT_TEST: u32 = 0x008d_f1d0;
+/// Sizes and places one of the HUD's two gauges (thiscall on the bar: the gauge and its value, in
+/// per cent); the bar calls it as it is drawn.
+const GAUGE_SET: u32 = 0x0064_4b50;
 
 /// The game hides some windows by placing them there.
 const HIDDEN_AT: i32 = -10000;
@@ -60,8 +64,15 @@ struct Placed {
     place: (i32, i32),
 }
 
-/// Those of each draw under way, the innermost last.
-static PLACED: Global<Vec<Vec<Placed>>> = Global::new(Vec::new());
+/// A window drawn moved now, by how much, and the windows in it.
+struct Draw {
+    window: u32,
+    by: (i32, i32),
+    placed: Vec<Placed>,
+}
+
+/// The draws under way, the innermost last.
+static DRAWS: Global<Vec<Draw>> = Global::new(Vec::new());
 
 pub fn forget_desktop() {
     *DESKTOP.get() = Desktop {
@@ -78,9 +89,10 @@ pub fn window_gone(w: u32) {
     if DESKTOP.get().window == w {
         forget_desktop();
     }
-    for places in PLACED.get() {
-        places.retain(|p| p.window != w);
+    for draw in DRAWS.get() {
+        draw.placed.retain(|p| p.window != w);
     }
+    chart::window_gone(w);
 }
 
 /// The desktop is drawn, with the game screen in it. Dialogs go half of what the screen is
@@ -157,6 +169,12 @@ fn place_of(w: u32) -> (i32, i32) {
     (int(w + W_PLACE), int(w + W_PLACE + 4))
 }
 
+/// A window with all in it, moved.
+fn shift(w: u32, by: (i32, i32)) {
+    add(w + W_PLACE, by);
+    shift_rects(w, by);
+}
+
 /// The windows in `w` (not `w`) and their places.
 fn places(w: u32, depth: u32, out: &mut Vec<Placed>) {
     for window in children(w) {
@@ -201,7 +219,7 @@ fn pointer_map(x: i32, y: i32) -> (i32, i32) {
         *POINTER_IN_HUD.get() = true;
         return (x, y - HUD.get().down);
     }
-    (x, y)
+    chart::pointer_map(x, y).unwrap_or((x, y))
 }
 
 /// Something of the HUD is drawn at (x, y) on the screen.
@@ -221,30 +239,28 @@ pub fn is_open_hud(w: u32) -> bool {
 }
 
 guest_fns! {
-    /// A dialog is drawn moved, and so is the HUD's part.
+    /// A dialog is drawn moved, and so is the HUD's part; the strategic map larger.
     ///
-    /// The game may place a window while it is drawn: a gauge in the HUD that changes height
-    /// keeps its foot where the stock layout has it, in screen coordinates, and is placed by that
-    /// less its parent's rectangle, which is moved then (after a change of size it happens in the
-    /// first draw). Such a place is moved back by as much afterwards; else the gauge stays too
-    /// high until it changes again. One the game has just taken out of hiding (the view of a
-    /// building in the wheel) is placed right.
+    /// What the game places in it meanwhile, from the stock layout's screen coordinates less its
+    /// parent's rectangle, which is moved then, is moved back by as much afterwards. One the game
+    /// has just taken out of hiding (the view of a building in the wheel) is placed right.
     fn tree_draw(c) {
         let w = c.r[ECX];
+        if chart::is_map(w) {
+            original(c, TREE_DRAW);
+            return chart::drawn(w);
+        }
         let Some(by) = moved(w) else {
             return original(c, TREE_DRAW);
         };
-        add(w + W_PLACE, by);
-        shift_rects(w, by);
-        let mut before = Vec::new();
-        places(w, 0, &mut before);
-        PLACED.get().push(before);
+        shift(w, by);
+        let mut placed = Vec::new();
+        places(w, 0, &mut placed);
+        DRAWS.get().push(Draw { window: w, by, placed });
         original(c, TREE_DRAW);
-        let before = PLACED.get().pop().unwrap_or_default();
-        let back = (-by.0, -by.1);
-        add(w + W_PLACE, back);
-        shift_rects(w, back);
-        for p in before {
+        let placed = DRAWS.get().pop().map(|d| d.placed).unwrap_or_default();
+        shift(w, (-by.0, -by.1));
+        for p in placed {
             let (x, y) = place_of(p.window);
             if (x, y) != p.place && x != HIDDEN_AT && p.place.0 != HIDDEN_AT {
                 let dx = if x == p.place.0 { 0 } else { by.0 };
@@ -252,6 +268,24 @@ guest_fns! {
                 add(p.window + W_PLACE, (dx, dy));
                 place(p.window);
             }
+        }
+    }
+
+    /// A gauge changes while the HUD is drawn: its place is right only where the layout has the
+    /// HUD, so the HUD is there meanwhile. (Moved back afterwards as above, the gauge would stick
+    /// out of its frame in the picture being drawn.)
+    fn gauge_set(c) {
+        let gauge = arg(c, 0);
+        let draw = DRAWS.get().last().filter(|d| with_parents(gauge).any(|w| w == d.window));
+        let Some((window, by)) = draw.map(|d| (d.window, d.by)) else {
+            return original(c, GAUGE_SET);
+        };
+        shift(window, (-by.0, -by.1));
+        original(c, GAUGE_SET);
+        shift(window, by);
+        let placed = DRAWS.get().iter_mut().flat_map(|d| &mut d.placed);
+        for p in placed.filter(|p| p.window == gauge) {
+            p.place = place_of(gauge);
         }
     }
 
@@ -272,4 +306,5 @@ pub fn register() {
     input::set_pointer_map(pointer_map);
     hook(TREE_DRAW, tree_draw);
     hook(HIT_TEST, hit_test);
+    hook(GAUGE_SET, gauge_set);
 }
