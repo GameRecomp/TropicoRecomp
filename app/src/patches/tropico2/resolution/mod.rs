@@ -87,7 +87,8 @@ guest_fns! {
 
     /// From the message loop: when the window has kept another size for half a second, the game
     /// screen follows it (and its interface size, and the scale if it no longer fits); so it
-    /// does when the settings menu has changed the resolution or the interface's size. Outside the game screen (the
+    /// does when the settings menu has changed the resolution or the interface's size. An open
+    /// dialog is waited for. Outside the game screen (the
     /// menus), the size setting is kept at the interface size for the game screen.
     fn watch_window(c) {
         let watch = WATCH.get();
@@ -113,7 +114,9 @@ guest_fns! {
         }
         match watch.pending {
             Some((pending, since)) if pending == wanted => {
-                if now - since >= SETTLED_MS {
+                // Not under an open dialog (the log, the game's menu): the game changes the art of
+                // its whole interface with the size, and lays out only the game screen anew.
+                if now - since >= SETTLED_MS && !dialogs::is_one_open() {
                     watch.pending = None;
                     reshape(c, Some(shape));
                 }

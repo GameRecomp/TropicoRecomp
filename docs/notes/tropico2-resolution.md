@@ -277,6 +277,8 @@ are within that part of the screen's, at least 640x480. 100 is the largest
 that fits. As the sizes are few, several values give the same one: at
 1920x1080, 100 and 95 give 1280x1024, 75 to 90 give 1024x768, 60 and 70
 800x600, 50 640x480. A change in the settings menu is taken like a new window
-size: after half a second, laying the game screen out anew.
+size: after half a second, laying the game screen out anew. While a dialog is open
+(the log, the game's menu) it waits: the game changes the art of its whole interface
+with the size (`0x008639a0`), but an open dialog keeps the layout of the old one.
 
 `split_hud` is the HUD in two parts (above), on by default.

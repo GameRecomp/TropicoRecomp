@@ -130,6 +130,11 @@ fn dialogs() -> Vec<u32> {
     found
 }
 
+/// A dialog is open over the game screen.
+pub fn is_one_open() -> bool {
+    dialogs().into_iter().any(is_shown)
+}
+
 /// How far right and down a window itself is drawn moved, if it is.
 fn moved(w: u32) -> Option<(i32, i32)> {
     let (hud, desktop) = (HUD.get(), DESKTOP.get());
