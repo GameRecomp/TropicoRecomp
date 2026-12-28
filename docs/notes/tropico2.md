@@ -140,3 +140,10 @@ Now only what was written where the second drawing goes is laid onto the picture
 Also, the game empties the small textures of its people with `Blt` between its draws, and each
 time all that was queued was drawn (three to seven times a frame); now that happens only when the
 surface takes part in the queue.
+
+## The frame rate display measured itself
+
+The game makes 35,000 calls of Direct3D and Windows a frame, 146,000 seen from afar (it sets every state before every
+draw). The extended frame rate display read the system's clock twice for each, and counted most of that as "Windows
+layer": at 2560x1440 a frame took 13 ms with it and 9 without. It now reads the processor's counter
+(`runtime/rust/timing.rs`). Compare speeds with the display off all the same.
