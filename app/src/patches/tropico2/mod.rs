@@ -5,6 +5,7 @@
 //! What they share is here: the ways into the game's code, and its windows as the game keeps
 //! them in guest memory.
 
+mod bugs;
 mod fullscreen;
 mod lang;
 mod menu;
@@ -17,6 +18,7 @@ use rc_runtime::{dispatch, imports};
 
 pub fn register() {
     lang::init();
+    bugs::register();
     resolution::register();
     textedit::register();
     fullscreen::register();

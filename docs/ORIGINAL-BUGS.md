@@ -29,6 +29,9 @@ How far each was followed is said with it:
 | [9](#9-ships-no-longer-dock-after-strikes) | Tropico | Ships no longer dock after strikes of the shipping lines | tested | **fixed** |
 | [10](#10-upkeep-is-listed-as-wages) | Tropico | The yearbook lists the upkeep of many buildings under wages | tested | **fixed** |
 | [11](#11-a-new-building-pays-more-than-is-allowed) | Tropico | A new building pays more than the World Bank allows | tested | **fixed** |
+| [12](#12-the-demographics-lose-their-list) | Tropico 2 | With many captives the page of the demographics overflows | tested | **fixed** |
+| [13](#13-loading-writes-old-news-into-the-log) | Tropico 2 | Each load repeats messages about buildings in the island's log | tested | **fixed** |
+| [14](#14-the-anarchist-does-not-count-the-wealthy) | Tropico 2 | "The Anarchist" does not count wealthy captives, the island's log does | tested | no: as documented |
 
 More that players report is under [Reported, not traced](#reported-not-traced).
 
@@ -136,6 +139,33 @@ no kind starts above it.
 **Tested** by having the game make buildings with a limit set by hand: at $15 and $10 they paid $20, now $15 and $10. This may be
 what players mean by bankers whose pay ignores the limit; banks in particular were not tried.
 
+### 12. The demographics lose their list
+
+The page shows craftsmen, labourers and wealthy captives, and below them a list of traits to look at them by. Each
+group may take a third of the page, and its title is not counted. With three large groups the last one runs over the
+end of the page and the list is gone. Now the large groups stand closer together when the list would get too little.
+
+**Tested** with 69 craftsmen, 480 labourers and 116 wealthy captives, at 1080p and 1440p: before, no list and a row cut
+off; now the list is there and can be scrolled. With 322 captives, where the page was right, the picture is the same as
+before.
+
+### 13. Loading writes old news into the log
+
+The first building of a kind is worth entries in the island's log: what can be made, built or decreed now. Loading a
+game reads the log and then adds the buildings one by one through the same function, so each load wrote these entries
+once more, with the day of the save. Buildings that are loaded no longer do. Entries that are already in a saved game
+stay.
+
+**Tested** by saving and loading: before, two entries more; now none. That a newly finished building still gets its
+entry was read in the code, not watched.
+
+### 14. "The Anarchist" does not count the wealthy
+
+The scenario asks for 150 captives (200 for silver, 250 for gold) and counts with `num_captives`, which the game's
+documentation of the scenario language defines as captive workers. The number at the bottom of the screen leaves the
+wealthy out as well; only the island's log adds them. **Tested**: about 242 workers and 50 wealthy captives win silver,
+not gold. It is left as it is: go by the number at the bottom of the screen.
+
 ## Addresses
 
 | # | Program | Where | What |
@@ -157,8 +187,12 @@ what players mean by bankers whose pay ignores the limit; banks in particular we
 | 10 | Tropico | `0x00415bc5` | The upkeep is booked, where the fix is |
 | 11 | Tropico | `0x0045d000` | The World Bank's limit, kept at `0x005f0c4d` |
 | 11 | Tropico | `0x00410ae8`, `0x004115ff`, `0x0041819d` | A building has its first pay, where the fix is |
+| 12 | Tropico 2 | `0x005c2f90`, `0x005c380c` | The page is laid out; there, the most room for a group, where the fix is |
+| 13 | Tropico 2 | `0x00886390`, `0x00887850` | A building is added; the entries for the first of its kind |
+| 13 | Tropico 2 | `0x0045e747` | A building of a saved game is added, where the fix is |
+| 14 | Tropico 2 | `0x0058939a` | The number of captives for scenarios |
 
-The fixes of Tropico are in `app/src/patches/tropico1/bugs.rs`.
+The fixes are in `bugs.rs` of each game, in `app/src/patches/tropico1` and `tropico2`.
 
 ## Reported, not traced
 
@@ -177,13 +211,10 @@ Nothing here was looked for in the program, unless it says so. Most need a saved
 
 **Tropico 2**
 
-- A crash after a won mission (the victory animation).
+- A crash after a won mission (the victory animation). Tried with a scenario (the whole film, then both buttons) and
+  the first episode of the campaign (film skipped): it did not happen.
 - Carriers do not fetch goods, for example from the mine to the smithy.
-- "The Anarchist" is lost with more than the 150 captives asked for: rich captives do not count, the almanac counts
-  them.
 - The second ship is not recognised in the fifth mission of the campaign.
-- The page of the demography overflows above about 200 captives (confirmed by the developer).
-- The island's log repeats old messages about buildings after loading.
 - The same strength can be chosen twice. Looked at: the page is a list with a box to tick for each strength, and the
   two are read from different lines of it; no way to choose one twice was found in this version.
 - Games saved while paused were broken; the game's patch 1.2 corrected that.

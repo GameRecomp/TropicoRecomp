@@ -99,6 +99,8 @@ hooks = [
     0x006c5550, # menu: and destroyed
     0x006c3170, # menu: a button of it is clicked
     0x008b93f0, # scroll: the Direct3D device's "reduced graphics shifting" is toggled
+    0x005c2f90, # bugs: a page of the demographics is laid out
+    0x00887850, # bugs: the first building of a kind is written into the log
 ]
 points = [
     0x006a7fda, # resolution: the game screen's layout sizes the HUD's part
@@ -115,6 +117,9 @@ points = [
     0x008b9689, # scroll: and has
     0x008b9bb3, # scroll: again
     0x008b9bba, # scroll: and has
+    0x005c380c, # bugs: there, the most room for a group of people
+    0x0045e747, # bugs: a building of a saved game is added to the island
+    0x0045e74c, # bugs: and has been
 ]
 
 [[binary]]
