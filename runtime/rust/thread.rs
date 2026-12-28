@@ -12,7 +12,6 @@
 use crate::cpu::{Cpu, ESP};
 use crate::log::{fatal, trace};
 use crate::{clock, imports, mem, process, vm};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 
 const THREADS: usize = 16;
@@ -192,27 +191,67 @@ fn sleep_now(ms: u32) {
     schedule();
 }
 
-/// Polls without work before a wait counts as spinning (a frame of a game polls about a hundred
-/// times), and between rests once it does.
-const SPIN_POLLS: u32 = 500;
-const SPIN_REST_POLLS: u32 = 50;
-static POLLS: AtomicU32 = AtomicU32::new(0);
+/// A wait by spinning: polls one right after the other, for this long (ms). Many polls alone are
+/// none: Tropico 2 looks at the time after each of some thousand textures it checks in a frame,
+/// which is done in a millisecond.
+const SPIN_MS: u64 = 6;
+/// So many polls are looked at together, and are followed by a rest in a wait.
+const SPIN_POLLS: u32 = 50;
+/// The program did something between them if they took longer (ms).
+const SPIN_POLLS_MS: u64 = 3;
 
-/// The program asked for the time or for messages and had none. Many polls without work are a
-/// loop that waits by spinning: on the real clock it then sleeps 1 ms now and then.
+/// The polls since the program last did something.
+struct Spin {
+    polls: u32,
+    /// When they began, and the last [`SPIN_POLLS`] of them.
+    since: u64,
+    last: u64,
+}
+
+impl Spin {
+    /// One more poll; `now` is asked for the time (ms). Whether the program is waiting and is to
+    /// rest.
+    fn poll(&mut self, now: impl FnOnce() -> u64) -> bool {
+        self.polls += 1;
+        if self.polls != 1 && self.polls <= SPIN_POLLS {
+            return false;
+        }
+        let now = now();
+        if self.polls == 1 || now - self.last > SPIN_POLLS_MS {
+            self.since = now;
+        }
+        (self.polls, self.last) = (1, now);
+        now - self.since >= SPIN_MS
+    }
+}
+
+static SPIN: Mutex<Spin> = Mutex::new(Spin {
+    polls: 0,
+    since: 0,
+    last: 0,
+});
+
+fn spin() -> MutexGuard<'static, Spin> {
+    SPIN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The program asked for the time or for messages and had none. In a loop that waits by spinning
+/// it then sleeps 1 ms now and then, on the real clock.
 pub fn poll() {
     if clock::is_virtual() {
         return;
     }
-    if POLLS.fetch_add(1, Relaxed) + 1 >= SPIN_POLLS {
-        POLLS.store(SPIN_POLLS - SPIN_REST_POLLS, Relaxed);
+    let waits = spin().poll(clock::peek_ms);
+    if waits {
         sleep(1);
+        spin().last = clock::peek_ms();
     }
 }
 
-/// The program drew a frame.
+/// The program drew something: polls before that are no wait.
 pub fn work() {
-    POLLS.store(0, Relaxed);
+    spin().polls = 0;
 }
 
 /// The body of every thread but the main one.
@@ -534,5 +573,32 @@ mod host {
     #[no_mangle]
     pub extern "C" fn rc_web_thread_entry(_i: u32) {
         run_current();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Polls `every` so many microseconds for `ms`: how many rests.
+    fn rests(every: u64, ms: u64) -> usize {
+        let mut spin = Spin {
+            polls: 0,
+            since: 0,
+            last: 0,
+        };
+        let times = (0..ms * 1000).step_by(every as usize);
+        times.filter(|us| spin.poll(|| us / 1000)).count()
+    }
+
+    #[test]
+    fn only_a_long_spin_is_a_wait() {
+        // Thousands of polls, but soon done.
+        assert_eq!(rests(1, SPIN_MS - 1), 0);
+        assert!(rests(1, 2 * SPIN_MS) > 0);
+        // A message pump that has nothing to do.
+        assert!(rests(20, 4 * SPIN_MS) > 0);
+        // Work between the polls.
+        assert_eq!(rests(100, 1000), 0);
     }
 }

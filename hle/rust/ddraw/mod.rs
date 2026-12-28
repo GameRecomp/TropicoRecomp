@@ -1088,6 +1088,7 @@ stdcall! {
         DD_OK
     }
     fn blt(c, this, drp, source, srp, flags, fx) {
+        thread::work();
         d3d::flush();
         let along = flags & DDBLT_COLORFILL == 0 && world_along(this, drp, source, srp, flags);
         let o = {

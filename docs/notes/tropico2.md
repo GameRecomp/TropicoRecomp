@@ -96,6 +96,14 @@ island generator never finished.
   buffer through a lock (it locks it through one function, `0x008b5085`,
   without saying); it would read the key colour.
 
+## The time, asked for a thousand times a frame
+
+`0x0040e1c0` runs once a frame: it goes through the list of all pictures kept and frees those not used for long, for at
+most 20 ms, and looks at the performance counter after each one. The runtime took so many readings for a wait by spinning
+and slept a millisecond after every 50, until the 20 ms were over: half of a frame at 2560x1440. Now only readings that go
+on without a pause for 6 ms are a wait (`runtime/rust/thread.rs`, `poll`). On the virtual clock there are no such rests, so
+**how fast a game is has to be measured with `RC_CLOCK=real`**.
+
 ## The borders between kinds of ground
 
 A tile of another kind of ground is drawn over the first with two textures: the ground, and a mask of the same size

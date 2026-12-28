@@ -144,6 +144,7 @@ impl Device {
             let n = indices.map_or(0, |(_, n)| n);
             eprintln!("[d3d] draw type {kind} fvf {fvf:#x}, {vertex_count} vertices, {n} indices");
         }
+        rc_runtime::thread::work();
         let state = self.state(&t, surface(t.zbuffer));
         let layout = Layout::of(fvf);
         let transform = product(&product(&self.world, &self.view), &self.projection);
