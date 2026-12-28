@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use super::atlas::{Atlas, Place};
 use super::format::EXPAND;
 use super::queue::{Draw, Queue};
-use super::raster::{culled, edge, mul8, AlphaFrom, ColourFrom, Texture, CLAMP};
+
+use super::raster::{culled, edge, mul8, AlphaFrom, ColourFrom, State, Texture, Vertex, CLAMP};
 use super::{surface, with_surface};
 use crate::api::{bytes, Global};
 use crate::ddraw::blit::{sum_of, Surface, WORLD_KEY};
@@ -93,10 +94,13 @@ struct Sums(Vec<((usize, u32), u64)>);
 
 impl Sums {
     /// Taken on all cores.
-    fn of(plans: &[Plan]) -> Sums {
+    fn of(plans: &[Option<Plan>]) -> Sums {
         /// So many textures at a time.
         const RUN: usize = 32;
-        let both = plans.iter().flat_map(|p| [Some(p.texture), p.mask]);
+        let both = plans
+            .iter()
+            .flatten()
+            .flat_map(|p| [Some(p.texture), p.mask]);
         let mut all: Vec<&Texture> = both.flatten().collect();
         all.sort_unstable_by_key(|t| (t.object, t.address));
         all.dedup_by_key(|t| (t.object, t.address));
@@ -123,8 +127,9 @@ impl Sums {
     }
 }
 
-/// A plan's texture on the hardware; `None` if it cannot be there.
-fn texture_of(hw: &mut Hardware, plan: &Plan, sums: &Sums) -> Option<Kept> {
+/// A plan's texture on the hardware, `inside` if no corner is beyond its edges; `None` if it
+/// cannot be there.
+fn texture_of(hw: &mut Hardware, plan: &Plan, inside: bool, sums: &Sums) -> Option<Kept> {
     let (t, mask) = (plan.texture, plan.mask);
     let alpha = match mask {
         Some(m) => Alpha::Masked(m.object),
@@ -132,7 +137,7 @@ fn texture_of(hw: &mut Hardware, plan: &Plan, sums: &Sums) -> Option<Kept> {
         None => Alpha::Texels,
     };
     let (w, h) = (t.pixels.w, t.pixels.h);
-    let shared = plan.inside && Atlas::takes((w, h));
+    let shared = inside && Atlas::takes((w, h));
     let kept = hw.textures.entry((t.object, alpha, shared)).or_default();
     let mut made = Made {
         address: [t.address, mask.map_or(0, |m| m.address)],
@@ -181,7 +186,7 @@ fn texture_of(hw: &mut Hardware, plan: &Plan, sums: &Sums) -> Option<Kept> {
     (kept.id != 0).then_some(*kept)
 }
 
-/// How the hardware draws a draw.
+/// How the hardware draws what is drawn in a state.
 struct Plan<'a> {
     texture: &'a Texture,
     /// The texture is opaque but where colour-keyed, whatever its alpha.
@@ -191,13 +196,10 @@ struct Plan<'a> {
     alpha: bool,
     /// What the texture's alpha is multiplied by.
     mask: Option<&'a Texture>,
-    /// No corner is beyond the texture's edges.
-    inside: bool,
 }
 
-/// Whether, and how, the hardware draws a draw as the rasteriser would.
-fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
-    let s = &d.state;
+/// Whether, and how, the hardware draws in a state as the rasteriser would.
+fn plan(s: &State) -> Option<Plan<'_>> {
     let plain = s.format.is_565() && s.z.is_none() && s.alpha_test.is_none();
     if !plain || s.blend.is_some_and(|b| b != (5, 6)) {
         return None;
@@ -207,7 +209,7 @@ fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
         // An unblended draw may have other alphas than the common.
         (texture, stage.colour_from()?, stage.alpha_from(), None)
     } else {
-        let (texture, mask) = s.masked(&queue.triangles[d.triangles.clone()])?;
+        let (texture, mask) = s.masked(&[])?;
         mask.texels?;
         let both = (ColourFrom::Both, Some(AlphaFrom::Both));
         (texture, both.0, both.1, Some(mask))
@@ -229,41 +231,34 @@ fn plan<'a>(queue: &Queue, d: &'a Draw) -> Option<Plan<'a>> {
         colour: colour == ColourFrom::Both,
         alpha: blended && matches!(alpha, Some(AlphaFrom::Vertex | AlphaFrom::Both)),
         mask: mask.filter(|_| blended),
-        inside: queue.triangles[d.triangles.clone()]
-            .iter()
-            .flatten()
-            .all(|v| {
-                let within = 0.0..=1.0;
-                within.contains(&v.u[0]) && within.contains(&v.v[0])
-            }),
     })
 }
 
-/// How the hardware draws each draw of the queue, if it can draw them all.
-fn plans<'a>(queue: &'a Queue, target: usize, t: &Surface) -> Option<Vec<Plan<'a>>> {
-    if (queue.pixels < LEAST_PIXELS && !t.world) || !platform::gpu_ready() {
+/// How the hardware draws in each state of the queue, if it can draw all of it.
+fn plans<'a>(queue: &'a Queue, target: usize, t: &Surface) -> Option<Vec<Option<Plan<'a>>>> {
+    let few = queue.pixels < LEAST_PIXELS && !t.world;
+    if few || queue.perspective || t.pixels == 0 || !platform::gpu_ready() {
         return None;
     }
-    let mut plans = Vec::with_capacity(queue.draws.len());
-    let (mut top, mut bottom) = (t.h as f32, 0f32);
-    for d in &queue.draws {
-        if d.target != target {
-            return None;
-        }
-        plans.push(plan(queue, d)?);
-        for [a, b, c] in &queue.triangles[d.triangles.clone()] {
-            for v in [a, b, c] {
-                top = if v.y < top { v.y } else { top };
-                bottom = if v.y > bottom { v.y } else { bottom };
-            }
-            if a.rhw != b.rhw || a.rhw != c.rhw {
-                return None; // in perspective
-            }
-        }
+    if queue.draws.iter().any(|d| d.target != target) {
+        return None;
     }
-    let first = (top.floor() as i32).max(0);
-    let end = (bottom.ceil() as i32).saturating_add(1).min(t.h as i32);
-    (first < end && t.pixels != 0).then_some(plans)
+    // A state may have nothing drawn in it.
+    let plans: Vec<Option<Plan>> = queue.states.iter().map(plan).collect();
+    if queue.draws.iter().any(|d| plans[d.state].is_none()) {
+        return None;
+    }
+    // A mask is read where the texture is.
+    let masked = queue
+        .draws
+        .iter()
+        .filter(|d| plans[d.state].as_ref().is_some_and(|p| p.mask.is_some()));
+    let together = |v: &Vertex| (v.u[0], v.v[0]) == (v.u[1], v.v[1]);
+    masked
+        .flat_map(|d| &queue.triangles[d.triangles.clone()])
+        .flatten()
+        .all(together)
+        .then_some(plans)
 }
 
 /// Do `work` for each row of a 16-bit surface and of a buffer as large, on all cores.
@@ -319,7 +314,14 @@ pub fn draw(queue: &Queue) -> bool {
     }
     // All textures first: a sheet that changes between two draws would keep them apart.
     let sums = Sums::of(&plans);
-    let textures: Vec<_> = plans.iter().map(|p| texture_of(hw, p, &sums)).collect();
+    // For each state, for draws beyond the texture's edges and for others.
+    let mut textures = vec![[None; 2]; plans.len()];
+    for d in &queue.draws {
+        let kept = &mut textures[d.state][usize::from(d.inside)];
+        if let (None, Some(plan)) = (&kept, &plans[d.state]) {
+            *kept = Some(texture_of(hw, plan, d.inside, &sums));
+        }
+    }
     if t.picture == 0 {
         t.picture = platform::gpu_picture(t.w as i32, t.h as i32);
         if t.picture == 0 {
@@ -356,9 +358,10 @@ pub fn draw(queue: &Queue) -> bool {
         return false;
     }
     let mut batch = Batch::default();
-    for ((d, plan), texture) in queue.draws.iter().zip(&plans).zip(textures) {
-        if let Some(texture) = texture {
-            draw_one(hw, queue, d, plan, &texture, &mut batch);
+    for d in &queue.draws {
+        let texture = &textures[d.state][usize::from(d.inside)];
+        if let (Some(plan), Some(Some(texture))) = (&plans[d.state], texture) {
+            draw_one(hw, queue, d, plan, texture, &mut batch);
         }
     }
     batch.draw(&mut hw.corners);
@@ -399,7 +402,7 @@ fn draw_one(
     texture: &Kept,
     batch: &mut Batch,
 ) {
-    let s = &d.state;
+    let s = &queue.states[d.state];
     let [x0, y0, x1, y1] = s.clip();
     if x1 <= x0 || y1 <= y0 {
         return;

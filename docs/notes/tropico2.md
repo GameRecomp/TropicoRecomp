@@ -96,6 +96,13 @@ island generator never finished.
   buffer through a lock (it locks it through one function, `0x008b5085`,
   without saying); it would read the key colour.
 
+## Zoomed out
+
+Twice zoomed out at 2560x1440 a frame is some 20,000 draws of two triangles, with a few hundred textures. So the queue keeps
+each state (settings and textures) once, however many draws are made in it, and what the hardware needs to know of it is
+worked out once as well; a draw in the state of the one before is added to that. The settings are only looked at again when
+the game has set one to another value. There are more than 4,096 surfaces then, which was the limit: the game ended.
+
 ## The time, asked for a thousand times a frame
 
 `0x0040e1c0` runs once a frame: it goes through the list of all pictures kept and frees those not used for long, for at

@@ -25,7 +25,7 @@ pub fn ldf(a: u32) -> f32 {
 pub struct Layout {
     pub stride: u32,
     /// Already transformed: with 1/w behind the position.
-    transformed: bool,
+    pub transformed: bool,
     diffuse: Option<u32>,
     textures: u32,
     texture: [u32; 8],

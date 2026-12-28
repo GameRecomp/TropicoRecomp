@@ -1065,6 +1065,7 @@ stdcall! {
     }
     fn set_color_key(c, this, flags, key) {
         if flags & DDCKEY_SRCBLT != 0 {
+            d3d::flush();
             display().surface_mut(this).key = (key != 0).then(|| ld32(key));
         }
         DD_OK

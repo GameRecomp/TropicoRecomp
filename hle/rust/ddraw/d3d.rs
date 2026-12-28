@@ -123,6 +123,8 @@ struct Viewport {
 struct Device {
     /// In DirectDraw's table; 0 once released.
     object: usize,
+    /// What the game calls it by.
+    interface: u32,
     /// The render target's surface object.
     target: usize,
     /// By D3DRENDERSTATETYPE.
@@ -135,6 +137,10 @@ struct Device {
     view: Matrix,
     projection: Matrix,
     viewport: Viewport,
+    /// Something drawing depends on, but for the textures, was set to another value.
+    changed: bool,
+    /// The queue last drawn into (its number), and what it had that was set.
+    setting: (u32, usize),
 }
 
 /// Vertices in guest memory, of one format.
@@ -192,8 +198,13 @@ fn drop_ref(p: u32) -> (u32, bool) {
 }
 
 fn device(this: u32) -> &'static mut Device {
+    // Called tens of thousands of times a frame.
+    let devices = DEVICE_LIST.get();
+    if let Some(i) = devices.iter().position(|d| d.interface == this) {
+        return &mut devices[i];
+    }
     let o = display().this(this, Kind::Device);
-    let found = DEVICE_LIST.get().iter_mut().find(|d| d.object == o);
+    let found = devices.iter_mut().find(|d| d.object == o);
     found.unwrap_or_else(|| fatal(&format!("Direct3D: no device for object {o}")))
 }
 
@@ -272,7 +283,7 @@ const TEXTURE_FORMATS: [[u32; 5]; 4] = [
 ];
 
 impl Device {
-    fn new(object: usize, target: usize, s: &Surface) -> Device {
+    fn new((object, interface): (usize, u32), target: usize, s: &Surface) -> Device {
         let mut states = [0; STATES];
         // The defaults that matter.
         for (state, v) in [
@@ -304,6 +315,7 @@ impl Device {
         });
         Device {
             object,
+            interface,
             target,
             states,
             stages,
@@ -317,6 +329,8 @@ impl Device {
                 max_z: 1.0,
                 ..Viewport::default()
             },
+            changed: true,
+            setting: (0, 0),
         }
     }
 
@@ -335,7 +349,14 @@ impl Device {
     }
 
     /// Draw vertices of a buffer, from its vertex `first` on.
-    fn draw_buffer(&self, kind: u32, vb: u32, first: u32, count: u32, indices: Option<(u32, u32)>) {
+    fn draw_buffer(
+        &mut self,
+        kind: u32,
+        vb: u32,
+        first: u32,
+        count: u32,
+        indices: Option<(u32, u32)>,
+    ) {
         if let Some(b) = buffer(object(vb)) {
             let stride = Layout::of(b.fvf).stride;
             let vertices = Vertices {
@@ -407,7 +428,7 @@ stdcall! {
             return DDERR_INVALIDPARAMS;
         };
         let (o, interface) = new_object(Kind::Device);
-        let d = Device::new(o, target, &s);
+        let d = Device::new((o, interface), target, &s);
         match released {
             Some(i) => devices[i] = d,
             None => devices.push(d),
@@ -427,7 +448,7 @@ stdcall! {
         if last {
             let o = object(this);
             for d in DEVICE_LIST.get().iter_mut().filter(|d| d.object == o) {
-                d.object = 0;
+                (d.object, d.interface) = (0, 0);
             }
         }
         refs
@@ -458,6 +479,7 @@ stdcall! {
         let target = object(target);
         if surface(target).is_some() {
             d.target = target;
+            d.changed = true;
         }
         D3D_OK
     }
@@ -486,7 +508,9 @@ stdcall! {
         D3D_OK
     }
     fn set_viewport(c, this, from) {
-        device(this).viewport = Viewport {
+        let d = device(this);
+        d.changed = true;
+        d.viewport = Viewport {
             x: ld32(from),
             y: ld32(from + 4),
             w: ld32(from + 8),
@@ -502,7 +526,9 @@ stdcall! {
         D3D_OK
     }
     fn set_render_state(c, this, state, v) {
-        if let Some(s) = device(this).states.get_mut(state as usize) {
+        let d = device(this);
+        if let Some(s) = d.states.get_mut(state as usize) {
+            d.changed |= *s != v;
             *s = v;
         }
         D3D_OK
@@ -523,8 +549,10 @@ stdcall! {
         D3D_OK
     }
     fn set_texture_stage_state(c, this, stage, state, v) {
-        if let Some(s) = device(this).stage_state(stage, state) {
+        let d = device(this);
+        if let Some(s) = d.stage_state(stage, state).filter(|s| **s != v) {
             *s = v;
+            d.changed = true;
         }
         D3D_OK
     }
