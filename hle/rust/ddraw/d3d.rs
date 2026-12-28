@@ -27,8 +27,8 @@ use queue::Vertices;
 use rc_runtime::{imports, process};
 use vertex::{ldf, Layout, Matrix, IDENTITY};
 
-pub use hardware::resolve;
-pub use queue::flush;
+pub use hardware::{clear_picture, resolve};
+pub use queue::{flush, flush_for};
 
 pub const DIRECT3D_METHODS: [&str; 8] = [
     "QueryInterface",

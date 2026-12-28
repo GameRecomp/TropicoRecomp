@@ -39,6 +39,12 @@ pub struct Surface {
     pub picture: u32,
     pub world: bool,
     pub world_version: u32,
+    /// It was filled whole, and what is on the hardware is still to be, in this colour (raw).
+    pub cleared: Option<u32>,
+    /// Since it was last filled whole, it was the hardware that drew on it first.
+    pub by_hardware: bool,
+    /// The queue of draws that was the last to draw on it, or with it as a texture.
+    pub queued: u32,
 }
 
 /// The colour (RGB565) of pixels that show the picture on the hardware: a purple nothing in the
@@ -292,7 +298,8 @@ impl Surface {
             return;
         }
         let n = (right - l) as usize;
-        for y in r.t.max(0)..r.b.min(self.h as i32) {
+        let rows = r.t.max(0)..r.b.min(self.h as i32);
+        let fill_row = |y: i32| {
             let row = self.address(l as u32, y as u32);
             match self.bpp {
                 8 => bytes(row, n).fill(color as u8),
@@ -310,6 +317,14 @@ impl Surface {
                     }
                 }
             }
+        };
+        if rows.len() * n >= LARGE {
+            parallel::run(rows.len().div_ceil(BLIT_ROWS), &|i| {
+                let first = rows.start + (i * BLIT_ROWS) as i32;
+                (first..(first + BLIT_ROWS as i32).min(rows.end)).for_each(fill_row);
+            });
+        } else {
+            rows.for_each(fill_row);
         }
     }
 
@@ -473,14 +488,13 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
             let to = d.pixels + dy * d.pitch + (dr.l + x0) as u32 * size;
             let n = (x1 - x0) as usize;
             if key.is_none() {
-                // SAFETY: two rows inside the surfaces, which may overlap.
-                unsafe {
-                    std::ptr::copy(
-                        bytes(from, n * size as usize).as_ptr(),
-                        bytes(to, n * size as usize).as_mut_ptr(),
-                        n * size as usize,
-                    );
+                let n = n * size as usize;
+                // Much of a whole screen is as it was, and comparing costs less than writing.
+                if n >= 2048 && bytes(from, n) == bytes(to, n) {
+                    return;
                 }
+                // SAFETY: two rows inside the surfaces, which may overlap.
+                unsafe { std::ptr::copy(bytes(from, n).as_ptr(), bytes(to, n).as_mut_ptr(), n) };
                 return;
             }
             if s.bpp == 16 {

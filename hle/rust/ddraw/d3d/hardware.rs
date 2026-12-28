@@ -6,8 +6,9 @@
 //! alpha or not, into RGB565, with the same vertices) is drawn there, into the target's picture
 //! on the hardware, and stays there: the target's pixels become [`WORLD_KEY`],
 //! which show that picture when the frame is shown, and what is copied or written onto them later
-//! (the game's 2D interface) lies over it. Nothing comes back, unless something needs the pixels
-//! whole ([`resolve`]). The textures are kept there, made anew when their texels have changed;
+//! (the game's 2D interface) lies over it. A queue drawn over that has the part it covers laid onto
+//! the picture first ([`lay_written`]). Nothing comes back, unless something needs the pixels whole
+//! ([`resolve`]). The textures are kept there, made anew when their texels have changed;
 //! one with a mask is put together with it, as both are read at the same places. The small ones
 //! share a few large ones ([`Atlas`]), so that most of a queue is drawn at once.
 //! Differences from the rasteriser are in rounding only.
@@ -19,7 +20,9 @@ use super::atlas::{Atlas, Place};
 use super::format::EXPAND;
 use super::queue::{Draw, Queue};
 
-use super::raster::{culled, edge, mul8, AlphaFrom, ColourFrom, State, Texture, Vertex, CLAMP};
+use super::raster::{
+    bounds, culled, edge, mul8, AlphaFrom, ColourFrom, State, Texture, Vertex, CLAMP,
+};
 use super::{surface, with_surface};
 use crate::api::{bytes, Global};
 use crate::ddraw::blit::{sum_of, Surface, WORLD_KEY};
@@ -68,6 +71,8 @@ struct Hardware {
     /// A picture's pixels on their way there or back.
     argb: Vec<u32>,
     corners: Vec<GpuVertex>,
+    /// A texture for the pixels written over a picture, and its size.
+    written: (u32, (i32, i32)),
 }
 
 static HARDWARE: Global<Hardware> = Global::new(Hardware {
@@ -76,6 +81,7 @@ static HARDWARE: Global<Hardware> = Global::new(Hardware {
     atlas: Atlas::new(),
     argb: Vec::new(),
     corners: Vec::new(),
+    written: (0, (0, 0)),
 });
 
 fn row_of(t: &Texture, y: i32) -> &[u8] {
@@ -298,6 +304,77 @@ fn widened(p: u32) -> u32 {
     of(5, p >> 11 & 31) << 16 | of(6, p >> 5 & 63) << 8 | of(5, p & 31)
 }
 
+/// Where the queue draws on a surface of this size, at most: left, top, right, bottom.
+fn reach(queue: &Queue, (w, h): (i32, i32)) -> (i32, i32, i32, i32) {
+    let none = (w, h, 0, 0);
+    let boxes = queue.draws.iter().flat_map(|d| {
+        let [x0, y0, x1, y1] = queue.states[d.state].clip();
+        let triangles = &queue.triangles[d.triangles.clone()];
+        triangles.iter().map(bounds).map(move |[l, t, r, b]| {
+            let (l, t) = (l.floor() as i32 - 1, t.floor() as i32 - 1);
+            let (r, b) = (r.ceil() as i32 + 2, b.ceil() as i32 + 2);
+            (l.max(x0), t.max(y0), r.min(x1), b.min(y1))
+        })
+    });
+    let shown = boxes.filter(|b| b.0 < b.2 && b.1 < b.3);
+    let all = shown.fold(none, |a, b| {
+        (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+    });
+    (all.0.max(0), all.1.max(0), all.2.min(w), all.3.min(h))
+}
+
+/// What was written on a surface over its picture on the hardware is drawn there, where the queue
+/// draws, and the picture shows there again; false if it could not be.
+fn lay_written(hw: &mut Hardware, queue: &Queue, s: &Surface) -> bool {
+    let (left, top, right, bottom) = reach(queue, (s.w as i32, s.h as i32));
+    let (w, h) = (right - left, bottom - top);
+    if w <= 0 || h <= 0 {
+        return true;
+    }
+    let (id, size) = hw.written;
+    if size.0 < w || size.1 < h {
+        platform::gpu_free(id);
+        let size = [size.0.max(w), size.1.max(h)].map(|v| (v + 255) & !255);
+        hw.written = (platform::gpu_sheet(size[0], size[1]), (size[0], size[1]));
+        if hw.written.0 == 0 {
+            hw.written = (0, (0, 0));
+            return false;
+        }
+    }
+    let mut argb = Vec::with_capacity(w as usize * h as usize);
+    let row = |y: i32| {
+        let at = s.pixels + y as u32 * s.pitch + 2 * left as u32;
+        bytes(at, 2 * w as usize).as_chunks_mut::<2>().0
+    };
+    for y in top..bottom {
+        argb.extend(row(y).iter().map(|p| match u16::from_le_bytes(*p) {
+            WORLD_KEY => 0,
+            p => 0xff00_0000 | widened(p.into()),
+        }));
+    }
+    let (id, size) = hw.written;
+    platform::gpu_update(id, &argb, (0, 0, w, h));
+    if !platform::gpu_begin(s.picture, &[], 0, 0..0) {
+        return false;
+    }
+    let corner = |x: i32, y: i32| GpuVertex {
+        x: (left + x) as f32,
+        y: (top + y) as f32,
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+        u: x as f32 / size.0 as f32,
+        v: y as f32 / size.1 as f32,
+    };
+    let [a, b, c, d] = [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)];
+    let corners = [a, b, c, a, c, d];
+    platform::gpu_draw(id, (false, false), (left, top, w, h), &corners);
+    platform::gpu_done();
+    (top..bottom).for_each(|y| row(y).fill(WORLD_KEY.to_le_bytes()));
+    true
+}
+
 /// The queue drawn by the hardware; false (nothing drawn) if it could not be.
 pub fn draw(queue: &Queue) -> bool {
     let target = queue.draws[0].target;
@@ -329,23 +406,31 @@ pub fn draw(queue: &Queue) -> bool {
         }
         with_surface(target, |s| s.picture = t.picture);
     }
-    let keep = t.world && t.version == t.world_version;
+    let mut keep = t.world && t.version == t.world_version;
     if !keep && t.world {
-        // Written on since its world was drawn.
-        resolve_with(hw, target);
+        // Written on since its world was drawn: what this draws over goes there first. (Reading
+        // all of the picture back took longer than all else: Tropico 2 draws a chosen building
+        // again in the HUD, in every frame.)
+        clear_picture(target);
+        keep = lay_written(hw, queue, &t);
+        if !keep {
+            resolve_with(hw, target);
+        }
         match surface(target) {
             Some(now) => t = now,
             None => return false,
         }
     }
-    let begun = if keep {
-        platform::gpu_begin(t.picture, &[], 0, 0..0)
-    } else if t.version == t.fill_version {
+    let filled = (!keep && t.version == t.fill_version).then_some(t.fill_colour);
+    let filled = filled.or(t.cleared.filter(|_| keep));
+    let begun = if let Some(colour) = filled {
         let begun = platform::gpu_begin(t.picture, &[], 0, 0..0);
         if begun {
-            platform::gpu_clear(widened(t.fill_colour));
+            platform::gpu_clear(widened(colour));
         }
         begun
+    } else if keep {
+        platform::gpu_begin(t.picture, &[], 0, 0..0)
     } else {
         each_row(&t, &mut hw.argb, |pixels, out| {
             for (o, p) in out.iter_mut().zip(pixels) {
@@ -373,6 +458,8 @@ pub fn draw(queue: &Queue) -> bool {
         s.changed();
         s.world = true;
         s.world_version = s.version;
+        s.cleared = None;
+        s.by_hardware |= filled.is_some();
     });
     true
 }
@@ -454,6 +541,20 @@ fn draw_one(
     }
 }
 
+/// The picture on the hardware of surface `o` filled, if that is still to be done.
+pub fn clear_picture(o: usize) {
+    let Some(s) = surface(o) else {
+        return;
+    };
+    if let Some(colour) = s.cleared.filter(|_| s.world) {
+        if platform::gpu_begin(s.picture, &[], 0, 0..0) {
+            platform::gpu_clear(widened(colour));
+            platform::gpu_done();
+            with_surface(o, |s| s.cleared = None);
+        }
+    }
+}
+
 /// The pixels of surface `o` made whole again from its picture on the hardware (nothing if it
 /// has none).
 pub fn resolve(o: usize) {
@@ -464,7 +565,18 @@ fn resolve_with(hw: &mut Hardware, o: usize) {
     let Some(s) = surface(o).filter(|s| s.world) else {
         return;
     };
-    with_surface(o, |s| s.world = false);
+    with_surface(o, |s| {
+        (s.world, s.cleared, s.by_hardware) = (false, None, false)
+    });
+    if let Some(colour) = s.cleared {
+        each_row(&s, &mut hw.argb, |pixels, _| {
+            for p in pixels.iter_mut().filter(|p| **p == WORLD_KEY) {
+                *p = colour as u16;
+            }
+        });
+        with_surface(o, Surface::changed);
+        return;
+    }
     let size = s.w as usize * s.h as usize;
     if hw.argb.len() < size {
         hw.argb.resize(size, 0);

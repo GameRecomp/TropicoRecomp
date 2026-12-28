@@ -129,3 +129,14 @@ the map scrolled with the arrow keys); the build menu and placing a building; sa
 loading a game; the settings book; the tutorial; a campaign episode. On the
 real clock the same new game. `tools/run-scenario tropico2 newgame`
 replays a new game exactly (the movies turned off through `INI_SET`).
+
+## What made a frame slow with a building chosen
+
+The wheel in the HUD shows a chosen building or person: the game draws the world again there, over
+the HUD it has just copied onto the same surface. The hardware renderer read the whole picture back
+for that, put the HUD into it and sent all of it again, in every frame: at 2560x1440 44 ms of 52.
+Now only what was written where the second drawing goes is laid onto the picture first
+(`lay_written` in `hle/rust/ddraw/d3d/hardware.rs`): 8 ms of 15 (one run each on the same machine).
+Also, the game empties the small textures of its people with `Blt` between its draws, and each
+time all that was queued was drawn (three to seven times a frame); now that happens only when the
+surface takes part in the queue.

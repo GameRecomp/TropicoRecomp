@@ -399,7 +399,7 @@ impl Display {
 
     /// The object a guest interface names, if it is of the kind.
     fn index(&mut self, p: u32, kind: Kind) -> Option<usize> {
-        let o = if p != 0 { ld32(p + 4) as usize } else { 0 };
+        let o = object(p);
         self.at(o).filter(|x| x.kind == kind).map(|_| o)
     }
 
@@ -702,7 +702,7 @@ pub fn enlarge(place: Place) -> bool {
     }
     if let Some(x) = d.at(o) {
         x.s.changed();
-        x.s.world = false; // all of it is covered
+        (x.s.world, x.s.cleared) = (false, None); // all of it is covered
     }
     true
 }
@@ -888,11 +888,21 @@ fn world_along(this: u32, drp: u32, source: u32, srp: u32, flags: u32) -> bool {
         }
         (from, picture, (plain && same && whole).then_some(s.picture))
     };
+    d3d::clear_picture(from);
     if along.is_some_and(|picture| rc_platform::gpu_copy(picture, to)) {
         return true;
     }
     d3d::resolve(from);
     false
+}
+
+/// The object behind a guest interface; 0 for a null pointer.
+fn object(p: u32) -> usize {
+    if p != 0 {
+        ld32(p + 4) as usize
+    } else {
+        0
+    }
 }
 
 /// PALETTEENTRY (r, g, b, flags) to 0x00RRGGBB and back (the same swap).
@@ -975,8 +985,9 @@ stdcall! {
         })
     }
     fn release(c, this) {
-        d3d::flush();
-        let o = ld32(this + 4) as usize;
+        let o = object(this);
+        let back = display().at(o).map_or(0, |x| x.s.back);
+        d3d::flush_for(&[o, back]);
         let mut d = display();
         let Some(x) = d.at(o) else {
             return 0;
@@ -1036,7 +1047,7 @@ stdcall! {
         DDERR_NOTFOUND
     }
     fn lock_surface(c, this, rect, desc, _flags, _event) {
-        d3d::flush();
+        d3d::flush_for(&[object(this)]);
         let s = {
             let mut d = display();
             let s = d.surface_mut(this);
@@ -1064,7 +1075,7 @@ stdcall! {
         DD_OK
     }
     fn restore(c, this) {
-        d3d::flush();
+        d3d::flush_for(&[object(this)]);
         display().this(this, Kind::Surface);
         DD_OK
     }
@@ -1099,7 +1110,7 @@ stdcall! {
     }
     fn set_color_key(c, this, flags, key) {
         if flags & DDCKEY_SRCBLT != 0 {
-            d3d::flush();
+            d3d::flush_for(&[object(this)]);
             display().surface_mut(this).key = (key != 0).then(|| ld32(key));
         }
         DD_OK
@@ -1124,7 +1135,8 @@ stdcall! {
     }
     fn blt(c, this, drp, source, srp, flags, fx) {
         thread::work();
-        d3d::flush();
+        let from = if flags & DDBLT_COLORFILL == 0 { object(source) } else { 0 };
+        d3d::flush_for(&[object(this), from]);
         let along = flags & DDBLT_COLORFILL == 0 && world_along(this, drp, source, srp, flags);
         let o = {
             let mut d = display();
@@ -1135,10 +1147,16 @@ stdcall! {
             let whole = dst.whole(dr);
             if flags & DDBLT_COLORFILL != 0 {
                 let colour = ld32(fx + 80);
-                dst.fill(dr, colour);
-                if whole {
-                    let s = d.surface_mut(this);
-                    s.world = false;
+                let s = d.surface_mut(this);
+                if whole && s.by_hardware {
+                    // It draws first this time too, over this colour.
+                    dst.fill(dr, blit::WORLD_KEY.into());
+                    (s.world, s.world_version, s.cleared) = (true, s.version, Some(colour));
+                } else {
+                    dst.fill(dr, colour);
+                }
+                if whole && !s.by_hardware {
+                    (s.world, s.cleared) = (false, None);
                     (s.fill_version, s.fill_colour) = (s.version, colour);
                 }
             } else {
@@ -1150,9 +1168,10 @@ stdcall! {
                 let key = key.filter(|_| flags & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE) != 0);
                 if along {
                     let s = d.surface_mut(this);
-                    (s.world, s.world_version) = (true, s.version);
+                    (s.world, s.world_version, s.cleared) = (true, s.version, None);
                 } else if whole && key.is_none() {
-                    d.surface_mut(this).world = false;
+                    let s = d.surface_mut(this);
+                    (s.world, s.cleared) = (false, None);
                 }
                 let mut sr = Rect::read(srp, &src);
                 let (stretch, range) = std::mem::take(&mut d.stretch);
@@ -1172,7 +1191,7 @@ stdcall! {
         DD_OK
     }
     fn blt_fast(c, this, x, y, source, srp, trans) {
-        d3d::flush();
+        d3d::flush_for(&[object(this), object(source)]);
         let from = display().index(source, Kind::Surface);
         if let Some(from) = from {
             d3d::resolve(from);
@@ -1195,7 +1214,7 @@ stdcall! {
         DD_OK
     }
     fn get_dc(c, this, out) {
-        d3d::flush();
+        d3d::flush_for(&[object(this)]);
         let o = display().this(this, Kind::Surface);
         d3d::resolve(o);
         let (s, palette) = {

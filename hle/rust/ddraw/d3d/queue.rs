@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Drawing is deferred: each draw's triangles (their vertices transformed) are queued with the
-//! state it was made in (kept once for all draws made in it), until anything needs the pixels (a surface is locked, copied, shown or
-//! released, the target cleared: [`flush`]). Then the whole queue is drawn in bands of rows on
+//! state it was made in (kept once for all draws made in it), until anything needs the pixels of a
+//! surface that takes part (it is locked, copied, shown or released, or cleared: [`flush_for`],
+//! [`flush`]). Then the whole queue is drawn in bands of rows on
 //! all cores when there are enough pixels: each band draws every triangle in its order, so every
 //! pixel comes out as drawn on one core, one draw after the other.
 
@@ -138,6 +139,9 @@ impl Device {
         let key = [self.setting.1, self.textures[0], self.textures[1]];
         if let Some(&i) = queue.known.get(&key) {
             return i;
+        }
+        for o in [self.target, t.zbuffer, self.textures[0], self.textures[1]] {
+            with_surface(o, |s| s.queued = queue.number);
         }
         queue.states.push(self.state(t, surface(t.zbuffer)));
         queue.known.insert(key, queue.states.len() - 1);
@@ -331,6 +335,19 @@ impl Queue {
         } else {
             self.draw_band(0..i32::MAX);
         }
+    }
+}
+
+/// Draw what is queued if any of these surface objects is in it: before something reads, writes or
+/// frees their pixels, or changes them otherwise. (The game empties the textures of its people one
+/// by one between its draws, before it writes a new picture into them.)
+pub fn flush_for(objects: &[usize]) {
+    let number = QUEUE.get().number;
+    if objects
+        .iter()
+        .any(|&o| surface(o).is_some_and(|s| s.queued == number))
+    {
+        flush();
     }
 }
 
