@@ -4,6 +4,7 @@
 
 use crate::state::Global;
 use crate::video::video;
+use rc_runtime::timing::{self, Part};
 use sdl3_sys::everything::*;
 use std::ffi::CStr;
 use std::ptr::{null, null_mut};
@@ -45,6 +46,22 @@ static HARDWARE: Global<Hardware> = Global::new(Hardware {
     over: null_mut(),
     over_size: (0, 0),
 });
+
+/// While it lives, the time is the graphics card's (its driver's), not that of the Windows
+/// replacement that calls it.
+struct Driver(usize);
+
+impl Driver {
+    fn new() -> Driver {
+        Driver(timing::enter(Part::Graphics as usize))
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        timing::enter(self.0);
+    }
+}
 
 /// Whether Direct3D is drawn by the hardware: `RC_GPU=0` or `1` decides; otherwise with a
 /// renderer that is not in software, and not offscreen (scripted runs, whose pictures are
@@ -119,6 +136,7 @@ fn holds(pixels: &[u32], width: i32, height: i32, pitch: usize) -> bool {
 
 /// A texture of 0xAARRGGBB pixels, `pitch` pixels from row to row: its id, or 0.
 pub fn gpu_texture(argb: &[u32], width: i32, height: i32, pitch: usize) -> u32 {
+    let _driver = Driver::new();
     if !holds(argb, width, height, pitch) {
         return 0;
     }
@@ -162,6 +180,7 @@ pub fn gpu_sheet(width: i32, height: i32) -> u32 {
 
 /// New pixels (0xAARRGGBB, row after row) for a part (x, y, width, height) of a texture.
 pub fn gpu_update(id: u32, argb: &[u32], (x, y, w, h): (i32, i32, i32, i32)) {
+    let _driver = Driver::new();
     let t = texture(id);
     if t.is_null() || !holds(argb, w, h, w.max(0) as usize) {
         return;
@@ -202,6 +221,7 @@ pub fn gpu_picture(width: i32, height: i32) -> u32 {
 /// Draw into a picture from here on, after its rows `rows` are taken from `xrgb` (the whole
 /// picture's pixels).
 pub fn gpu_begin(picture: u32, xrgb: &[u32], pitch: usize, rows: std::ops::Range<i32>) -> bool {
+    let _driver = Driver::new();
     let t = texture(picture);
     if t.is_null() {
         return false;
@@ -229,6 +249,7 @@ pub fn gpu_begin(picture: u32, xrgb: &[u32], pitch: usize, rows: std::ops::Range
 
 /// Fill the picture drawn into.
 pub fn gpu_clear(xrgb: u32) {
+    let _driver = Driver::new();
     let renderer = video().renderer;
     let [b, g, r, _] = xrgb.to_le_bytes();
     // SAFETY: our renderer.
@@ -242,6 +263,7 @@ pub fn gpu_clear(xrgb: u32) {
 /// Draw triangles, three corners each, with a texture (or 0) that repeats beyond its edges or
 /// not, within `clip` (x, y, width, height).
 pub fn gpu_draw(id: u32, wrap: (bool, bool), clip: (i32, i32, i32, i32), corners: &[Vertex]) {
+    let _driver = Driver::new();
     let renderer = video().renderer;
     let clip = SDL_Rect {
         x: clip.0,
@@ -273,6 +295,7 @@ pub fn gpu_draw(id: u32, wrap: (bool, bool), clip: (i32, i32, i32, i32), corners
 
 /// Done with drawing into a picture.
 pub fn gpu_done() {
+    let _driver = Driver::new();
     let renderer = video().renderer;
     // SAFETY: our renderer.
     unsafe {
@@ -283,6 +306,7 @@ pub fn gpu_done() {
 
 /// Copy a picture onto another of its size.
 pub fn gpu_copy(from: u32, to: u32) -> bool {
+    let _driver = Driver::new();
     let (a, b) = (texture(from), texture(to));
     if a.is_null() || b.is_null() || size_of_texture(a) != size_of_texture(b) {
         return false;
@@ -302,6 +326,7 @@ pub fn gpu_copy(from: u32, to: u32) -> bool {
 
 /// Read a picture back into `xrgb`, `pitch` pixels from row to row.
 pub fn gpu_read(picture: u32, xrgb: &mut [u32], pitch: usize) -> bool {
+    let _driver = Driver::new();
     let t = texture(picture);
     if t.is_null() {
         return false;
@@ -381,6 +406,7 @@ pub fn present_over(
         // SAFETY: a new texture.
         unsafe { SDL_SetTextureBlendMode(hw.over, SDL_BLENDMODE_BLEND) };
     }
+    let driver = Driver::new();
     for &(x, y, w, h) in parts {
         let within = x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height;
         if !within {
@@ -391,6 +417,7 @@ pub fn present_over(
         // SAFETY: a texture of this size, and the pixels of a part inside it.
         unsafe { SDL_UpdateTexture(hw.over, &part, from.as_ptr().cast(), width * 4) };
     }
+    drop(driver);
     video().present_layers([under, hw.over]);
     true
 }

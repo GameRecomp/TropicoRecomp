@@ -12,11 +12,12 @@ use std::time::Instant;
 pub enum Part {
     /// The translated code of the game.
     Game,
-    /// The Windows and DirectX replacement, its drawing included.
+    /// The Windows and DirectX replacement, its drawing on the processor included.
     Windows,
     /// Handing a finished frame to the window: uploading and drawing it.
     Present,
-    /// The graphics card taking the frame, the display's refresh waited for.
+    /// The graphics card's driver taking what is drawn, and the frame, the display's refresh
+    /// waited for.
     Graphics,
     /// Sleeping: the frame limit, or the program's own waits.
     Wait,
