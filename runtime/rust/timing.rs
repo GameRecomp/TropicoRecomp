@@ -86,7 +86,7 @@ fn ticks() -> u64 {
         let t: u64;
         // SAFETY: the virtual counter, which the systems let programs read.
         unsafe { std::arch::asm!("mrs {}, cntvct_el0", out(reg) t, options(nomem, nostack)) };
-        return t;
+        t
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     return nanos();
