@@ -4,36 +4,19 @@
 
 use super::*;
 use crate::api::*;
-use rc_runtime::{imports, process};
+use rc_runtime::{codepage, imports, process};
 
 const LOCALE_EN_US: u32 = 0x0409;
 const LCMAP_LOWERCASE: u32 = 0x100;
 const LCMAP_UPPERCASE: u32 = 0x200;
 const CMP_MAX: u32 = 4096;
 
-/// Code page 1252: 0x80..0x9f differ from Latin-1.
-const CP1252_HIGH: [u16; 32] = [
-    0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039,
-    0x0152, 0x008d, 0x017d, 0x008f, 0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
-    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
-];
-
 fn to_wide(b: u8) -> u16 {
-    if (0x80..0xa0).contains(&b) {
-        CP1252_HIGH[usize::from(b - 0x80)]
-    } else {
-        b.into()
-    }
+    codepage::to_char(b) as u16
 }
 
 fn from_wide(w: u16) -> Option<u8> {
-    if w < 0x80 || (0xa0..=0xff).contains(&w) {
-        return Some(w as u8);
-    }
-    CP1252_HIGH
-        .iter()
-        .position(|&h| h == w)
-        .map(|i| 0x80 + i as u8)
+    codepage::from_char(char::from_u32(w.into())?)
 }
 
 // Latin-1 letters: 0xc0..0xde upper (but 0xd7), 0xdf..0xff lower (but 0xf7).

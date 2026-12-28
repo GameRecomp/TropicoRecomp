@@ -33,7 +33,8 @@ holds for all five. `goggame-*.info` names the language. What differs in the fil
 
 - Tropico: English and German have 45 maps, Spanish, French and Italian 32.
 - Tropico 2: 66 files in `Maps` in every language; the nine numbered scenarios have translated names,
-  some with letters outside ASCII. One in the French installer is misspelt there ("Pičges" for "Pièges").
+  some with letters outside ASCII. One in the French installer is misspelt there ("Pičges" for "Pièges");
+  the game is given the right letter (`runtime/rust/codepage.rs`).
 
 ## Tropico 1: `Tropico.EXE`
 

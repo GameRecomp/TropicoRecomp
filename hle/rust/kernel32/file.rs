@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::api::*;
+use rc_runtime::codepage::{lower, same_name};
 use rc_runtime::hostfs;
 use std::ffi::{c_char, CStr};
 use std::fs::{File, OpenOptions};
@@ -359,7 +360,7 @@ fn wild(p: &[u8], s: &[u8]) -> bool {
         }
         Some(&c) => s
             .first()
-            .is_some_and(|d| (c == b'?' || c.eq_ignore_ascii_case(d)) && wild(&p[1..], &s[1..])),
+            .is_some_and(|d| (c == b'?' || lower(c) == lower(*d)) && wild(&p[1..], &s[1..])),
     }
 }
 
@@ -368,9 +369,9 @@ fn collect(list: &mut Vec<Entry>, pattern: &[u8], dir: Option<PathBuf>) {
         return;
     };
     for (name, is_dir, size) in entries {
-        let name = name.into_encoded_bytes();
+        let name = hostfs::guest_name(&name);
         // The user directory's copy came first.
-        if wild(pattern, &name) && !list.iter().any(|e| e.name.eq_ignore_ascii_case(&name)) {
+        if wild(pattern, &name) && !list.iter().any(|e| same_name(&e.name, &name)) {
             list.push(Entry { name, is_dir, size });
         }
     }
@@ -414,7 +415,7 @@ fn fail(error: u32, result: u32) -> u32 {
 
 fn create_file(name: u32, access: u32, disposition: u32) -> u32 {
     let name = cstr(name).unwrap_or_default();
-    let shown = String::from_utf8_lossy(name);
+    let shown = hostfs::host_name(name);
     let Some(rel) = guest_rel(name) else {
         return fail(ERROR_PATH_NOT_FOUND, INVALID_HANDLE);
     };

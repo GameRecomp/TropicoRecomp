@@ -7,7 +7,7 @@ use super::objects::stock;
 use super::types::*;
 use super::{dc, gobj, new_object};
 use crate::api::*;
-use rc_runtime::imports;
+use rc_runtime::{codepage, imports};
 
 const TA_RIGHT: u32 = 2;
 const TA_CENTER: u32 = 6;
@@ -43,25 +43,10 @@ pub fn font_of(d: &Dc) -> Option<Font> {
     own.or_else(|| get_font(b"System", 16, 700, false))
 }
 
-/// Code page 1252 as a character.
-fn unicode(b: u8) -> char {
-    const HIGH: [u16; 32] = [
-        0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
-        0x2039, 0x0152, 0x008d, 0x017d, 0x008f, 0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
-        0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
-    ];
-    let cp = if (0x80..0xa0).contains(&b) {
-        u32::from(HIGH[usize::from(b - 0x80)])
-    } else {
-        b.into()
-    };
-    char::from_u32(cp).unwrap_or('?')
-}
-
 fn utf8(s: &[u8]) -> String {
     s.iter()
         .take_while(|&&b| b != 0)
-        .map(|&b| unicode(b))
+        .map(|&b| codepage::to_char(b))
         .collect()
 }
 
@@ -297,7 +282,7 @@ stdcall! {
             return 0;
         };
         for ch in first..=last {
-            let (a, b, cc) = f.abc(unicode(ch as u8)).unwrap_or((0, 1, 0));
+            let (a, b, cc) = f.abc(codepage::to_char(ch as u8)).unwrap_or((0, 1, 0));
             for (i, v) in [a, b, cc].into_iter().enumerate() {
                 st32(out + 12 * (ch - first) + 4 * i as u32, v as u32);
             }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Host files, looked up the way Windows would: without regard to case.
+//! Host files, looked up the way Windows would: without regard to case, and by names in
+//! Windows-1252, as the games have them; the host's are Unicode.
 
+use crate::codepage;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
@@ -30,8 +33,22 @@ pub fn path(bytes: &[u8]) -> std::path::PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
 }
 
-/// Resolve `rel` (components separated by `/` or `\`) under `root`, matching each component
-/// without regard to case. With `create_missing`, components that do not exist are kept as
+/// The guest's name of a host file. A name that is not Unicode has the guest's bytes already:
+/// so earlier versions wrote the files of the games on Linux.
+pub fn guest_name(host: &OsStr) -> Vec<u8> {
+    match host.to_str() {
+        Some(s) => s.chars().map(codepage::name_byte).collect(),
+        None => host.as_encoded_bytes().to_vec(),
+    }
+}
+
+/// The host's name (UTF-8) for a guest's.
+pub fn host_name(guest: &[u8]) -> String {
+    guest.iter().map(|&b| codepage::to_char(b)).collect()
+}
+
+/// Resolve `rel` (Windows-1252, components separated by `/` or `\`) under `root`, matching each component
+/// without regard to case; the result is the host's path. With `create_missing`, components that do not exist are kept as
 /// given (and directories before the last are created). `None` if a component other than the
 /// last is missing (or cannot be created).
 pub fn resolve(root: &[u8], rel: &[u8], create_missing: bool) -> Option<Vec<u8>> {
@@ -43,12 +60,11 @@ pub fn resolve(root: &[u8], rel: &[u8], create_missing: bool) -> Option<Vec<u8>>
     while let Some(comp) = parts.next() {
         let last = parts.peek().is_none();
         let join = |name: &[u8]| [&out, &b"/"[..], name].concat();
-        let mut cand = join(comp);
+        let mut cand = join(host_name(comp).as_bytes());
         if stat(&path(&cand)).is_none() {
             let found = list(&path(&out)).and_then(|mut l| {
                 l.find_map(|(n, ..)| {
-                    let n = n.into_encoded_bytes();
-                    n.eq_ignore_ascii_case(comp).then_some(n)
+                    codepage::same_name(&guest_name(&n), comp).then(|| n.into_encoded_bytes())
                 })
             });
             if let Some(name) = found {
@@ -88,6 +104,38 @@ pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_are_the_guests() {
+        let dir = std::env::temp_dir().join(format!("rc-hostfs-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_str().unwrap();
+        let resolve = |rel: &[u8]| {
+            let found = super::resolve(root.as_bytes(), rel, true).unwrap();
+            super::path(&found)
+        };
+        for (host, guest) in [
+            ("6-Ärger daheim.txt", &b"6-\xc4rger daheim.txt"[..]),
+            ("6-Pičges.txt", b"6-Pi\xe8ges.txt"),
+        ] {
+            std::fs::write(dir.join(host), host).unwrap();
+            assert_eq!(super::guest_name(host.as_ref()), guest);
+            assert_eq!(std::fs::read(resolve(guest)).unwrap(), host.as_bytes());
+        }
+        let other_case = std::fs::read(resolve(b"6-\xe4RGER daheim.txt")).unwrap();
+        assert_eq!(other_case, "6-Ärger daheim.txt".as_bytes());
+        // A new file gets a Unicode name.
+        assert_eq!(resolve(b"Espa\xf1a.sav"), dir.join("España.sav"));
+        // One of an earlier version is still found.
+        #[cfg(target_os = "linux")]
+        {
+            let old = super::path(&[root.as_bytes(), b"/K\xf6nig.sav"].concat());
+            std::fs::write(&old, "").unwrap();
+            assert_eq!(resolve(b"k\xf6nig.sav"), old);
+            assert_eq!(super::guest_name(old.file_name().unwrap()), b"K\xf6nig.sav");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn resolves_without_case() {
         let dir = std::env::temp_dir().join(format!("rc-hostfs-{}", std::process::id()));

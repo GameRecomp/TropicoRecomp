@@ -4,6 +4,7 @@
 //! declare.
 
 pub mod clock;
+pub mod codepage;
 pub mod cpu;
 pub mod dispatch;
 pub mod fault;

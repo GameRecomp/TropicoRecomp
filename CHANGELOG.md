@@ -38,6 +38,7 @@ One program for both games, and Rust throughout.
 - **Fixed in Tropico 2**: the view of a chosen building was black on large screens, and the map could not be dragged then.
 - **Fixed in Tropico 2**: the two gauges at the left no longer jump out of their frame; the game no longer ends when it is
   zoomed out on a large screen; a new resolution waits until an open dialog is closed, which kept the old size's layout.
+- **Fixed**: letters such as ä, é or ñ in file names were garbled, as in Tropico 2's list of scenarios.
 - **Fixed in Tropico**: the credits crashed at resolutions beyond the game's own.
 - **iPhone and iPad** (new): the web page hands you an added game as an app (`.ipa`), with its translated code inside.
   Install it with AltStore or Sideloadly, which sign it with your Apple ID. iOS runs no code made on the device, so

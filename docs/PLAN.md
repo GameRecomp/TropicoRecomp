@@ -42,8 +42,6 @@ Android and iOS, and in the browser, from the player's own copy.
 7. Tropico 2's speed late in a game and seen from afar: it makes 35,000 to 146,000 calls a frame.
 8. The faults of the original games that are only reported so far ([ORIGINAL-BUGS.md](ORIGINAL-BUGS.md)); most need a
    saved game.
-9. On Linux the game gets file names in UTF-8 instead of Windows-1252 (`collect` in `hle/rust/kernel32/file.rs`): Tropico 2's
-   list of scenarios shows letters outside ASCII garbled in German, Spanish and French. The files still open.
 
 ## Decisions taken
 
