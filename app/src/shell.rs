@@ -157,6 +157,9 @@ pub fn run(run: Run) -> Result<i32, String> {
         .map_err(|e| format!("{}: {e}", settings_dir.display()))?;
     rc_platform::settings::display_load(Some(&settings_dir));
     rc_runtime::log::set_fatal_hook(show_fatal);
+    let suffix = SUFFIX.get().map_or("", |s| s);
+    let title = format!("{}{suffix}", game.title);
+    rc_runtime::log::set_crash_file(settings_dir.join("crash.log"), title);
     let bytes = |p: &Path| p.as_os_str().as_encoded_bytes().to_vec();
     let config = Box::leak(Box::new(Config {
         id: leak(game.id),

@@ -157,7 +157,9 @@ fn reshape(c: &mut Cpu, shape: Option<(u32, u32)>) {
     };
     let to = shape.map_or(slot, |s| sizes::slot_for(s, interface));
     let ((w, h), (iw, ih)) = (size_of(to), STOCK[to]);
-    eprintln!("widescreen: the game screen at {w}x{h} (the interface at {iw}x{ih})");
+    rc_runtime::log::event(&format!(
+        "widescreen: the game screen at {w}x{h} (the interface at {iw}x{ih})"
+    ));
     if !showing {
         st32(SIZE_SETTING, to as u32);
         return;

@@ -69,7 +69,7 @@ pub fn gpu_ready() -> bool {
         };
         if ready {
             let name = name.unwrap_or(c"?").to_string_lossy();
-            eprintln!("gpu: Direct3D is drawn by the renderer {name}");
+            rc_runtime::log::event(&format!("gpu: Direct3D is drawn by the renderer {name}"));
         }
         ready
     })

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! A crash in guest memory, reported: the guest address that was not accessible, what kind of
-//! place it is, and what the program was doing ([`note`]). The handler only speaks; the crash
-//! then goes on as it would have, so a debugger or a core dump still sees it.
+//! place it is, and what the program was doing ([`note`]). The handler only speaks and
+//! writes it down; the crash then goes on as it would have, so a debugger or a core dump still
+//! sees it.
 
 #[cfg(not(target_os = "emscripten"))]
 use crate::{mem, vm};
@@ -26,13 +27,14 @@ pub fn noted() -> (*const c_char, [u32; 4]) {
     )
 }
 
-/// Report `host` if it is in guest memory. (The program is crashing: the little allocation
+/// Report a crash at the address `host`, with more about it if that is in guest memory. (The program is crashing: the little allocation
 /// here may at worst deadlock a process that would die anyway.)
 #[cfg(not(target_os = "emscripten"))]
 fn report(host: usize, write: bool) {
+    let access = if write { "writing" } else { "reading" };
     let base = mem::base() as usize;
     if base == 0 || host < base || (host - base) as u64 >= mem::size() {
-        return;
+        return crate::log::crashed(&format!("fault: {access} address {host:#x}"));
     }
     let g = (host - base) as u32;
     let region = vm::try_region(g);
@@ -42,20 +44,21 @@ fn report(host: usize, write: bool) {
         (_, Some(_)) => "reserved, never committed",
         _ => "outside every reservation (a garbage pointer)",
     };
-    let access = if write { "writing" } else { "reading" };
-    eprintln!("guest fault: {access} guest address {g:#010x}: {kind}");
+    let mut text = format!("guest fault: {access} guest address {g:#010x}: {kind}");
     if let Some((b, s)) = region {
-        eprintln!("  in the reservation {b:#010x}, {s:#x} bytes");
+        text += &format!("\n  in the reservation {b:#010x}, {s:#x} bytes");
     }
     let (what, v) = noted();
     if !what.is_null() {
         // SAFETY: `note` takes static strings.
         let what = unsafe { std::ffi::CStr::from_ptr(what) }.to_string_lossy();
-        eprintln!(
-            "  while: {what} {:#x} {:#x} {:#x} {:#x}",
+        text += &format!(
+            "\n  while: {what} {:#x} {:#x} {:#x} {:#x}",
             v[0], v[1], v[2], v[3]
         );
     }
+    eprintln!("{text}");
+    crate::log::crashed(&text);
 }
 
 #[cfg(all(unix, not(target_os = "emscripten")))]
@@ -67,6 +70,8 @@ pub fn install() {
     ) {
         // SA_RESETHAND has put the default back: returning runs the faulting access again,
         // which now ends the program as before.
+        // (Whatever a lock held at the crash does to the report, the program ends.)
+        libc::alarm(5);
         report((*si).si_addr() as usize, false);
     }
     // SAFETY: a handler with the signature SA_SIGINFO asks for.

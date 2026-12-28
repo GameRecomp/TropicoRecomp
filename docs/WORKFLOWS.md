@@ -98,6 +98,8 @@ overrides it for one run: `RC_RESOLUTION` (`window x1.5`, `screen`, `1920x1080`,
 
 ## Debugging wrong behaviour
 
+A crash or fatal error of a player's run is in `crash.log` in the folder of the settings (the last one only).
+
 In order of cost: compare the import trace with a known-good run; log at a patch point of the function in question;
 run it in the difftest; run your own copy of the game on Windows or under Wine with API tracing, as an aid only.
 Record what was learned in `docs/notes/`, as addresses and our own words. No disassembly listings, no decompiled bodies.
