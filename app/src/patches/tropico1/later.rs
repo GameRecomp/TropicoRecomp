@@ -10,10 +10,11 @@
 
 use std::cell::Cell;
 
-use rc_hle::api::Global;
+use rc_hle::api::{Global, arg, ret};
 use rc_platform::parallel;
 use rc_runtime::cpu::Cpu;
-use rc_runtime::dispatch::hook;
+use rc_runtime::dispatch::{hook, on_point};
+use rc_runtime::imports::call_guest;
 use rc_runtime::mem::{self, ld32};
 
 use super::ground::Ground;
@@ -23,6 +24,11 @@ use super::tiles::{self, HEIGHT, Sources};
 
 /// Not 0: the painter looks for what is under the mouse, by a pixel it reads after each piece.
 const LOOKING: u32 = 0x0061_6448;
+
+/// Frees memory (one argument, which the caller takes off the stack).
+const FREE: u32 = 0x0054_e74b;
+/// In the drawing of the island's edge (`0x00522860`), before a column's pixels.
+const EDGE_COLUMN: u32 = 0x0052_3064;
 
 /// The rows of a band.
 const BAND: i32 = 64;
@@ -124,12 +130,18 @@ struct Noted {
     /// The surface of all of them: its pixels and the bytes of a row.
     surface: (u32, i32),
     pieces: Vec<Piece>,
+    /// No piece of this view has been drawn yet.
+    first: bool,
+    /// Memory to free once all are.
+    freed: Vec<u32>,
 }
 
 static NOTED: Global<Noted> = Global::new(Noted {
     open: false,
     surface: (0, 0),
     pieces: Vec::new(),
+    first: false,
+    freed: Vec::new(),
 });
 
 /// Draws a piece, now or later.
@@ -204,7 +216,9 @@ fn draw_all(to: &Target, pieces: &[Piece]) {
         }
         return;
     }
-    if tiles::draw(to, pieces) {
+    // (What is drawn over other things is not known by its pieces.)
+    let first_ones = std::mem::take(&mut NOTED.get().first);
+    if first_ones && tiles::draw(to, pieces) {
         return;
     }
     let bands = Bands(*to);
@@ -220,17 +234,42 @@ fn draw_all(to: &Target, pieces: &[Piece]) {
 }
 
 /// Runs the world's painter `f`, and draws what it has noted.
-pub fn painting(f: impl FnOnce()) {
+///
+/// # Safety
+/// `c` is the calling guest thread's CPU.
+pub unsafe fn painting(c: *mut Cpu, f: impl FnOnce()) {
     let noted = NOTED.get();
     let before = noted.open;
     flush();
     noted.open = ld32(LOOKING) == 0;
+    noted.first = true;
     f();
     flush();
-    NOTED.get().open = before;
+    let noted = NOTED.get();
+    noted.open = before;
+    let registers = (*c).r;
+    for memory in std::mem::take(&mut noted.freed) {
+        call_guest(c, FREE, &[memory]);
+        (*c).r = registers;
+    }
 }
 
-/// A routine that needs the pixels as they would be by now, or frees memory.
+/// Memory a noted piece may be drawn with is freed: that waits until all are drawn.
+unsafe extern "C" fn free(c: *mut Cpu) {
+    let noted = NOTED.get();
+    if noted.open && !noted.pieces.is_empty() {
+        noted.freed.push(arg(&*c, 0));
+        return ret(&mut *c, 0, 0);
+    }
+    original(c, FREE);
+}
+
+/// A column of the island's edge is to be seen, and about to be drawn.
+unsafe extern "C" fn edge_column(_: *mut Cpu) {
+    flush();
+}
+
+/// A routine that needs the pixels as they would be by now.
 unsafe extern "C" fn after_all<const ROUTINE: u32>(c: *mut Cpu) {
     flush();
     original(c, ROUTINE);
@@ -241,12 +280,12 @@ macro_rules! after_all {
 }
 
 pub fn register() {
-    // Frees memory.
-    after_all!(0x0054_e74b);
+    hook(FREE, free);
     // Fill the view, draw a picture into it, and draw the grid and the marks over it.
-    after_all!(0x004f_ed40 0x004f_fdd0 0x0050_0120 0x0051_0d70 0x0052_2860 0x0052_32e0);
-    // Sprites: scaled, mirrored, as shadows.
-    after_all!(0x0053_3ca0 0x0053_4e80 0x0053_5c60 0x0053_6d10 0x0053_7e70 0x0053_9c10);
+    after_all!(0x004f_ed40 0x004f_fdd0 0x0050_0120 0x0051_0d70 0x0052_32e0);
+    on_point(EDGE_COLUMN, edge_column);
+    // Sprites: larger, mirrored, as shadows.
+    after_all!(0x0053_3ca0 0x0053_6d10 0x0053_9c10);
     after_all!(0x0053_adb0 0x0053_bb20 0x0053_cba0 0x0053_dca0 0x0053_e9d0 0x0053_f9e0);
     after_all!(0x0053_fbc0 0x0053_fd60 0x0053_fe80 0x0054_0060);
     // Ground: other kinds, and other depths of colour.

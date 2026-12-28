@@ -182,7 +182,7 @@ unsafe extern "C" fn painter(c: *mut Cpu) {
             st16(img - IMG_VIRT_H, vh as u16);
         }
     }
-    later::painting(|| original(c, PAINTER));
+    later::painting(c, || original(c, PAINTER));
 }
 
 /// The world's painter draws the objects of the map whose place is within the screen and a margin

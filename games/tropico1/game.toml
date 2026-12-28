@@ -106,13 +106,12 @@ hooks = [
     0x004ffdd0, # later: pixels are read or written
     0x00500120, # later: pixels are read or written
     0x00510d70, # later: pixels are read or written
-    0x00522860, # later: pixels are read or written
     0x005232e0, # later: pixels are read or written
     0x00533ca0, # later: pixels are read or written
-    0x00534e80, # later: pixels are read or written
-    0x00535c60, # later: pixels are read or written
+    0x00534e80, # sprite: a sprite is drawn like a chessboard, or smaller
+    0x00535c60, # sprite: a sprite is drawn like a chessboard, or smaller
     0x00536d10, # later: pixels are read or written
-    0x00537e70, # later: pixels are read or written
+    0x00537e70, # sprite: a sprite is drawn like a chessboard, or smaller
     0x00539c10, # later: pixels are read or written
     0x0053adb0, # later: pixels are read or written
     0x0053bb20, # later: pixels are read or written
@@ -144,6 +143,7 @@ points = [
     0x00491127, # fullscreen: the options page has read the windowed flag
     0x0047c375, # fullscreen: the start-up reads the windowed flag
     0x00503a11, # textedit: a text field's loop has read an event
+    0x00523064, # later: a column of the island's edge is drawn
     0x004ffd32, # shade: a rectangle goes through a table of colours
     0x004f1e9c, # texts: the game has found the language of its texts
     0x00462d1d, # interface: the high scores are drawn

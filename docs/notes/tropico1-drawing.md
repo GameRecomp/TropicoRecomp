@@ -45,6 +45,14 @@ Two things look like slips of the routine and are kept, as they are seen on the 
   taken: the sprite's place, or the colour of the last pixel with its own opacity.
 - An opacity of 0 in such a run is as good as opaque.
 
+Three more routines draw the same sprites, with the same arguments, and are done here too:
+
+| Routine | Draws |
+|---|---|
+| `0x00535c60` | Every other pixel, as on a chessboard (buildings under construction, yellow; the one being placed) |
+| `0x00537e70` | At a half, a quarter ... of the size (zoomed out) |
+| `0x00534e80` | Both |
+
 Only the format the runtime offers (5-6-5, no alpha) is done here; for others the game's routine is called.
 
 ## On all cores
@@ -59,7 +67,11 @@ drawn first:
 
 - All others that the painter can reach and that store pixels or read them: sprites scaled or mirrored, the other kinds
   of ground, the filling of the view, the grid. They were found by going through all the calls from the painter.
-- `0x0054e74b`, through which all memory is freed.
+- The column of the island's edge (`0x00523064`), when one is really drawn.
+
+Memory freed while the painter runs (`0x0054e74b`) is freed after what is noted has been drawn. The painter frees something
+for each building under construction, and drawing at each of those left little to do at once. For the same reason only the
+first drawing of a frame goes through the tiles (below): a second one would find and leave them half covered.
 
 With `[0x00616448]` set the painter looks for what is under the mouse, and reads a pixel after each piece: nothing is noted
 then.
