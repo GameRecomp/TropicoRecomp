@@ -60,9 +60,9 @@ as for Tropico:
 - held still for a quarter of a second: the game gets the press and goes on
   from there.
 
-A finger that lets go while moving leaves the map gliding on at the drag's
+A finger or a pen that lets go while moving leaves the map gliding on at the drag's
 speed, slowing down (0.4% per millisecond), until the next press. With a
-mouse or a pen it stops at once.
+mouse it stops at once.
 
 ## Edge scrolling, and the box
 

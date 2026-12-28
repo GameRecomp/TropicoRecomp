@@ -5,7 +5,7 @@
 //! - A press of the left button (a finger, a pen) on the map is held back until it either ends
 //!   where it began (it is then given to the game: a click) or moves further than a few pixels:
 //!   then it drags the map, and the game never sees it. Let go while moving, the map glides on
-//!   and slows down under a finger; with a mouse or a pen it stops at once.
+//!   and slows down after a finger or a pen; with a mouse it stops at once.
 //! - The game scrolls when the mouse is at the edge of the screen. With a touch screen, where the
 //!   pointer stays wherever the last finger left it, that is off; the options page's check box
 //!   that was the reduction of "graphics shifting" (for hardware 3D, which is not offered here)
@@ -13,7 +13,7 @@
 
 use rc_hle::api::{Global, ret};
 use rc_hle::user32::input;
-use rc_platform::{EV_MOUSE_BUTTON, EV_MOUSE_MOVE, Event, SRC_TOUCH};
+use rc_platform::{EV_MOUSE_BUTTON, EV_MOUSE_MOVE, Event, SRC_MOUSE, SRC_TOUCH};
 use rc_runtime::clock::peek_ms;
 use rc_runtime::cpu::{Cpu, EAX, ECX, EDX, ESI};
 use rc_runtime::dispatch::{hook, on_point};
@@ -237,7 +237,7 @@ impl Drag {
                 if peek_ms() - self.last_ms > 80 {
                     self.velocity = (0.0, 0.0); // held still before letting go
                 }
-                self.gliding = e.source == SRC_TOUCH && self.speed() > 0.05;
+                self.gliding = e.source != SRC_MOUSE && self.speed() > 0.05;
                 self.last_ms = peek_ms();
                 true
             }

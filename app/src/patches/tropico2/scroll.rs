@@ -5,7 +5,7 @@
 //! - A press of the left button (a finger, a pen) on the world is held back until it either ends
 //!   where it began (it is then given to the game: a click) or moves further than a few pixels:
 //!   then it drags the world, and the game never sees it. Let go while moving, the world glides
-//!   on and slows down under a finger; with a mouse or a pen it stops at once.
+//!   on and slows down after a finger or a pen; with a mouse it stops at once.
 //! - The game scrolls when the mouse is at the edge of the screen. With a touch screen, where
 //!   the pointer stays wherever the last finger left it, that is off; the graphics page's box
 //!   that was "Reduced Graphics Shifting" (a switch of the Direct3D device, which means nothing
@@ -16,7 +16,7 @@
 
 use rc_hle::api::{Cpu, Global, ld8, ld32, ret, st32};
 use rc_hle::user32::input;
-use rc_platform::{EV_MOUSE_BUTTON, EV_MOUSE_MOVE, Event, SRC_TOUCH};
+use rc_platform::{EV_MOUSE_BUTTON, EV_MOUSE_MOVE, Event, SRC_MOUSE, SRC_TOUCH};
 use rc_runtime::clock::peek_ms;
 use rc_runtime::cpu::{ECX, ESP};
 use rc_runtime::dispatch::on_point;
@@ -316,7 +316,7 @@ fn released(e: &Event) -> bool {
             if now - m.last_ms > 80 {
                 m.velocity = (0.0, 0.0); // held still before letting go
             }
-            m.gliding = e.source == SRC_TOUCH && speed(m.velocity) > GLIDE_FROM;
+            m.gliding = e.source != SRC_MOUSE && speed(m.velocity) > GLIDE_FROM;
             m.last_ms = now;
             true
         }
