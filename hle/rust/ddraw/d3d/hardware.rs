@@ -310,11 +310,14 @@ fn reach(queue: &Queue, (w, h): (i32, i32)) -> (i32, i32, i32, i32) {
     let boxes = queue.draws.iter().flat_map(|d| {
         let [x0, y0, x1, y1] = queue.states[d.state].clip();
         let triangles = &queue.triangles[d.triangles.clone()];
-        triangles.iter().map(bounds).map(move |[l, t, r, b]| {
-            let (l, t) = (l.floor() as i32 - 1, t.floor() as i32 - 1);
-            let (r, b) = (r.ceil() as i32 + 2, b.ceil() as i32 + 2);
-            (l.max(x0), t.max(y0), r.min(x1), b.min(y1))
-        })
+        triangles
+            .iter()
+            .map(|t| bounds(t.each_ref()))
+            .map(move |[l, t, r, b]| {
+                let (l, t) = (l.floor() as i32 - 1, t.floor() as i32 - 1);
+                let (r, b) = (r.ceil() as i32 + 2, b.ceil() as i32 + 2);
+                (l.max(x0), t.max(y0), r.min(x1), b.min(y1))
+            })
     });
     let shown = boxes.filter(|b| b.0 < b.2 && b.1 < b.3);
     let all = shown.fold(none, |a, b| {

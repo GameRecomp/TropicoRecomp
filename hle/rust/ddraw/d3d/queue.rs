@@ -70,6 +70,8 @@ pub struct Queue {
     number: u32,
     settings: Vec<Setting>,
     pub states: Vec<State>,
+    /// Their clip rectangles.
+    clips: Vec<[f32; 4]>,
     /// By the setting and the two textures they are made of.
     known: HashMap<[usize; 3], usize, BuildHasherDefault<Words>>,
     pub draws: Vec<Draw>,
@@ -79,17 +81,23 @@ pub struct Queue {
     pub pixels: f32,
     /// A triangle's corners are not all as far away.
     pub perspective: bool,
+    /// The corners of the draw being queued, and which of them are behind the eye.
+    corners: Vec<Vertex>,
+    behind: Vec<bool>,
 }
 
 static QUEUE: Global<Queue> = Global::new(Queue {
     number: 1,
     settings: Vec::new(),
     states: Vec::new(),
+    clips: Vec::new(),
     known: HashMap::with_hasher(BuildHasherDefault::new()),
     draws: Vec::new(),
     triangles: Vec::new(),
     pixels: 0.0,
     perspective: false,
+    corners: Vec::new(),
+    behind: Vec::new(),
 });
 
 /// Vertices to draw, in guest memory.
@@ -124,8 +132,8 @@ impl Device {
         )
     }
 
-    /// The state for a draw into `t`: which of the queue's.
-    fn state_in(&mut self, queue: &mut Queue, t: &Surface) -> usize {
+    /// The state for a draw: which of the queue's; none if the target has no pixels.
+    fn state_in(&mut self, queue: &mut Queue) -> Option<usize> {
         if self.changed || self.setting.0 != queue.number {
             let now = self.setting();
             let known = queue.settings.iter().rposition(|s| *s == now);
@@ -138,14 +146,17 @@ impl Device {
         }
         let key = [self.setting.1, self.textures[0], self.textures[1]];
         if let Some(&i) = queue.known.get(&key) {
-            return i;
+            return Some(i);
         }
+        let t = &surface(self.target).filter(|t| t.pixels != 0)?;
         for o in [self.target, t.zbuffer, self.textures[0], self.textures[1]] {
             with_surface(o, |s| s.queued = queue.number);
         }
-        queue.states.push(self.state(t, surface(t.zbuffer)));
+        let state = self.state(t, surface(t.zbuffer));
+        queue.clips.push(state.clip().map(|v| v as f32));
+        queue.states.push(state);
         queue.known.insert(key, queue.states.len() - 1);
-        queue.states.len() - 1
+        Some(queue.states.len() - 1)
     }
 
     /// The device's state now, for a draw into `t`.
@@ -215,9 +226,6 @@ impl Device {
 
     /// Queue triangles (a D3DPRIMITIVETYPE; points and lines are not drawn).
     pub fn draw(&mut self, kind: u32, vertices: &Vertices) {
-        let Some(t) = surface(self.target).filter(|t| t.pixels != 0) else {
-            return;
-        };
         let queue = QUEUE.get();
         if queue.draws.len() >= MOST_DRAWS || queue.triangles.len() >= MOST_TRIANGLES {
             flush();
@@ -233,40 +241,32 @@ impl Device {
             eprintln!("[d3d] draw type {kind} fvf {fvf:#x}, {vertex_count} vertices, {n} indices");
         }
         rc_runtime::thread::work();
-        let state = self.state_in(queue, &t);
-        let clip = queue.states[state].clip().map(|v| v as f32);
+        let Some(state) = self.state_in(queue) else {
+            return;
+        };
+        let clip = queue.clips[state];
         let layout = Layout::of(fvf);
         let transform = if layout.transformed {
             IDENTITY
         } else {
             product(&product(&self.world, &self.view), &self.projection)
         };
-        let load = |k: u32| {
-            let i = match indices {
-                Some((at, _)) => {
-                    let i = u32::from(ld16(at.wrapping_add(2 * k)));
-                    if i >= vertex_count {
-                        return None;
-                    }
-                    i
-                }
-                None => k,
-            };
+        let count = indices.map_or(vertex_count, |(_, n)| n);
+        // All corners first, each once. (Written in place: tens of thousands of draws a frame.)
+        let some = count as usize;
+        if queue.corners.len() < some {
+            queue.corners.resize(some, Vertex::default());
+            queue.behind.resize(some, false);
+        }
+        let read = queue.corners[..some].iter_mut().zip(&mut queue.behind);
+        for (k, (v, behind)) in (0..).zip(read) {
+            let i = indices.map_or(k, |(at, _)| u32::from(ld16(at.wrapping_add(2 * k))));
             let at = start.wrapping_add(i.wrapping_mul(layout.stride));
-            layout.load(self, &transform, at)
-        };
+            *behind = i >= vertex_count || !layout.load(self, &transform, at, v);
+        }
+        let (all, behind) = (&queue.corners[..some], &queue.behind[..some]);
         let first = queue.triangles.len();
         let mut inside = true;
-        let count = indices.map_or(vertex_count, |(_, n)| n);
-        // The last corners read: those of a strip are in up to three triangles.
-        let mut read = [(u32::MAX, None); 4];
-        let mut load = |k: u32| {
-            let slot = &mut read[k as usize % 4];
-            if slot.0 != k {
-                *slot = (k, load(k));
-            }
-            slot.1
-        };
         for k in 0..count.saturating_sub(2) {
             let corners = match kind {
                 // List.
@@ -278,11 +278,12 @@ impl Device {
                 6 => [0, k + 1, k + 2],
                 _ => continue,
             };
-            let [Some(a), Some(b), Some(c)] = corners.map(&mut load) else {
+            let corners = corners.map(|k| k as usize);
+            if corners.iter().any(|&k| behind[k]) {
                 continue;
-            };
-            let triangle = [a, b, c];
-            let [left, top, right, bottom] = bounds(&triangle);
+            }
+            let triangle = corners.map(|k| &all[k]);
+            let [left, top, right, bottom] = bounds(triangle);
             // The game draws beyond the picture's edges too.
             let shows = right >= clip[0] && left < clip[2] && bottom >= clip[1] && top < clip[3];
             if !shows {
@@ -292,8 +293,9 @@ impl Device {
                 let within = 0.0..=1.0;
                 within.contains(&v.u[0]) && within.contains(&v.v[0])
             });
+            let [a, b, c] = triangle;
             queue.perspective |= a.rhw != b.rhw || a.rhw != c.rhw;
-            queue.triangles.push(triangle);
+            queue.triangles.push([*a, *b, *c]);
             queue.pixels += (right - left) * (bottom - top);
         }
         let end = queue.triangles.len();
@@ -374,6 +376,7 @@ pub fn flush() {
         }
     }
     queue.states.clear();
+    queue.clips.clear();
     queue.draws.clear();
     queue.triangles.clear();
     queue.pixels = 0.0;

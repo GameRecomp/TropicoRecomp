@@ -372,7 +372,7 @@ pub fn culled(cull: u32, area: f32) -> bool {
 }
 
 /// The box around a triangle: left, top, right, bottom.
-pub fn bounds([a, b, c]: &[Vertex; 3]) -> [f32; 4] {
+pub fn bounds([a, b, c]: [&Vertex; 3]) -> [f32; 4] {
     [
         a.x.min(b.x.min(c.x)),
         a.y.min(b.y.min(c.y)),
@@ -573,7 +573,7 @@ impl State {
             area = -area;
         }
         let [cx0, cy0, cx1, cy1] = self.clip();
-        let [left, top, right, bottom] = bounds(corners);
+        let [left, top, right, bottom] = bounds(corners.each_ref());
         let x0 = trunc(left.ceil()).max(cx0);
         let x1 = trunc(right.floor()).min(cx1 - 1);
         let y0 = trunc(top.ceil()).max(cy0).max(band.start);

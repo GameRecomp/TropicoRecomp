@@ -75,17 +75,17 @@ impl Layout {
         }
     }
 
-    /// Read and transform the vertex at `a`; none if it is behind the eye.
-    pub fn load(&self, d: &Device, transform: &Matrix, a: u32) -> Option<Vertex> {
+    /// Read and transform the vertex at `a` into `v`; false if it is behind the eye.
+    #[inline]
+    pub fn load(&self, d: &Device, transform: &Matrix, a: u32, v: &mut Vertex) -> bool {
         let position = [0, 4, 8].map(|at| ldf(a.wrapping_add(at)));
-        let mut v = Vertex::default();
         if self.transformed {
             [v.x, v.y, v.z] = position;
             v.rhw = ldf(a.wrapping_add(12));
         } else {
             let [x, y, z, w] = apply(transform, [position[0], position[1], position[2], 1.0]);
             if w <= 1e-6 {
-                return None;
+                return false;
             }
             let over = 1.0 / w;
             let vp = &d.viewport;
@@ -100,14 +100,16 @@ impl Layout {
             // A set the vertices do not have is read as their last one. Tropico 2 counts on it: it
             // draws the soft borders between kinds of ground with a mask as the second texture
             // and one set of coordinates, and never says which set the mask is to use.
-            if let Some(last) = self.textures.checked_sub(1) {
-                let set = (d.stages[t][11] & 7).min(last);
-                let at = a.wrapping_add(self.texture[set as usize]);
-                v.u[t] = ldf(at);
-                v.v[t] = ldf(at.wrapping_add(4));
-            }
+            (v.u[t], v.v[t]) = match self.textures.checked_sub(1) {
+                Some(last) => {
+                    let set = (d.stages[t][11] & 7).min(last);
+                    let at = a.wrapping_add(self.texture[set as usize]);
+                    (ldf(at), ldf(at.wrapping_add(4)))
+                }
+                None => (0.0, 0.0),
+            };
         }
-        Some(v)
+        true
     }
 }
 
