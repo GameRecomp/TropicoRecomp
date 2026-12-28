@@ -11,10 +11,12 @@ use rc_platform as platform;
 
 /// Larger textures than this (width or height) have one of their own.
 const LARGEST: i32 = 256;
-/// A sheet's size, on hardware that has textures so large, and on other.
-const SHEET: (i32, i32) = (4096, 2048);
-const SMALL_SHEET: (i32, i32) = (2048, 2048);
-const SHEETS: usize = 4;
+/// A sheet's size and how many there are at most: the first that the hardware has textures so wide
+/// for. One sheet for all where memory allows: seen from afar, draws that went back and forth
+/// between four made thousands of batches of what is a few dozen in one.
+const SHEETS: [((i32, i32), usize); 3] = [((8192, 4096), 1), ((4096, 2048), 4), ((2048, 2048), 4)];
+/// The largest is made whole at once, which is much for a phone or a browser.
+const HAS_LARGEST: bool = !platform::PHONE && !cfg!(target_os = "emscripten");
 /// The texture's edge is repeated around it so far, for a sample that rounding puts beyond it.
 const EDGE: i32 = 1;
 
@@ -37,6 +39,8 @@ struct Strip {
 /// The sheets' use, without the hardware.
 struct Room {
     size: (i32, i32),
+    /// How many there may be.
+    most: usize,
     /// Their ids, and how far down each is cut into strips.
     sheets: Vec<(u32, i32)>,
     strips: Vec<Strip>,
@@ -48,6 +52,7 @@ impl Room {
     const fn new() -> Room {
         Room {
             size: (0, 0),
+            most: 1,
             sheets: Vec::new(),
             strips: Vec::new(),
             free: BTreeMap::new(),
@@ -134,12 +139,24 @@ impl Atlas {
     /// Put a texture (0xAARRGGBB pixels, row after row) here; `None` if there is no room.
     pub fn put(&mut self, argb: &[u32], (w, h): (i32, i32)) -> Option<Place> {
         let mut place = self.room.place(w, h);
-        if place.is_none() && self.room.sheets.len() < SHEETS && !self.full {
+        if place.is_none() && self.room.sheets.len() < self.room.most && !self.full {
+            let mut id = 0;
             if self.room.sheets.is_empty() {
-                let large = platform::gpu_largest_texture() >= SHEET.0;
-                self.room.size = if large { SHEET } else { SMALL_SHEET };
+                let widest = platform::gpu_largest_texture();
+                let kinds = &SHEETS[usize::from(!HAS_LARGEST)..];
+                let last = SHEETS.len() - 1;
+                for &(size, most) in kinds {
+                    if size.0 <= widest || size == SHEETS[last].0 {
+                        (self.room.size, self.room.most) = (size, most);
+                        id = platform::gpu_sheet(size.0, size.1);
+                        if id != 0 {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                id = platform::gpu_sheet(self.room.size.0, self.room.size.1);
             }
-            let id = platform::gpu_sheet(self.room.size.0, self.room.size.1);
             if id != 0 {
                 self.room.sheets.push((id, 0));
                 place = self.room.place(w, h);
