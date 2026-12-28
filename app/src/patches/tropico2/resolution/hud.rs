@@ -531,7 +531,7 @@ guest_fns! {
             Some((_, piece, how)) if piece > 8 * TILE_EDGE && piece < total => {
                 draw_wider(c, w, how, piece, total);
             }
-            _ => draw_mended(c, w, &menu::holes(w)),
+            _ => draw_mended(c, w, menu::mended(w)),
         }
     }
 }

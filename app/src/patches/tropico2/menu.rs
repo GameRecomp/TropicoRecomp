@@ -7,8 +7,9 @@
 //! sixth the way the constructor makes the first, lays it out as that one, and spreads the six
 //! evenly between the first and the last. It goes before the menu does.
 //!
-//! The panel's picture is black where its buttons were. Where they no longer cover that, the
-//! plain rows between Quit and Resume are drawn over it. (See docs/notes/tropico2-options.md.)
+//! The panel's picture is black where its buttons were, with their shadows around that. Each button
+//! that has moved gets those rows of the picture that the nearest of the old places has, with its
+//! shadow; together they cover the old places. (See docs/notes/tropico2-options.md.)
 
 use rc_hle::api::{Cpu, Global, arg, ld8, ld32, ret, st32};
 use rc_runtime::cpu::{EAX, ECX};
@@ -84,45 +85,32 @@ const W_PICTURES: u32 = 0x60;
 /// The menu, and the button made for it.
 static MADE: Global<(u32, u32)> = Global::new((0, 0));
 
-/// Rows or columns of the panel, from its top or left: the first, and the one after the last.
-type Span = (i32, i32);
+/// What is drawn over the panel's picture.
+static MENDED: Global<Vec<Rows>> = Global::new(Vec::new());
 
-/// The panel's rows that are black where the game has its buttons, its plain ones, and the
-/// buttons' columns.
-#[derive(Clone, Copy)]
-struct Panel {
-    holes: [Span; 3],
-    plain: Span,
-    columns: Span,
-}
-
-static PANEL: Global<Panel> = Global::new(Panel {
-    holes: [(0, 0); 3],
-    plain: (0, 0),
-    columns: (0, 0),
-});
-
-/// The plain rows to draw over a hole, as often as it takes.
-fn fill((top, bottom): Span, (from, end): Span, columns: Span) -> impl Iterator<Item = Rows> {
-    let step = (end - from).max(1);
-    let last = if end > from { bottom } else { top };
-    (top..last).step_by(step as usize).map(move |to| Rows {
-        from,
-        to,
-        count: step.min(bottom - to),
-        columns,
-    })
+/// The rows for the buttons that moved, `height` high, with a button's shadow: a quarter of its
+/// height to the right and down, and a little of it to the left and up. `old` and `new` are the
+/// buttons' tops, and `columns` those of a button.
+fn mend(old: &[i32], new: &[i32], height: i32, (left, right): (i32, i32)) -> Vec<Rows> {
+    let (near, far) = (height / 12 + 1, height / 4 + 1);
+    let nearest = |y: i32| old.iter().copied().min_by_key(|o| (o - y).abs());
+    let rows = |&y: &i32| {
+        Some(Rows {
+            from: nearest(y)? - near,
+            to: y - near,
+            count: near + height + far,
+            columns: (left - near, right + far),
+        })
+    };
+    new.iter().filter_map(rows).collect()
 }
 
 /// What is to be drawn over the picture of window `w` (nothing, if it is not the menu).
-pub fn holes(w: u32) -> Vec<Rows> {
-    if made_for(w).is_none() {
-        return Vec::new();
+pub fn mended(w: u32) -> &'static [Rows] {
+    match made_for(w) {
+        Some(_) => MENDED.get(),
+        None => &[],
     }
-    let panel = *PANEL.get();
-    let all = panel.holes.into_iter();
-    all.flat_map(|hole| fill(hole, panel.plain, panel.columns))
-        .collect()
 }
 
 fn method(c: &mut Cpu, object: u32, f: u32, args: &[u32]) -> u32 {
@@ -207,19 +195,15 @@ guest_fns! {
         });
         let all = [menu + SETTINGS, button, menu + LOAD, menu + SAVE, menu + QUIT, menu + RESUME];
         let y_of = |w: u32| int(w + W_PLACE + 4);
-        let span = |w: u32| (y_of(w), y_of(w) + int(w + W_HEIGHT));
-        let quit = span(menu + QUIT);
+        let old = [SETTINGS, LOAD, SAVE, QUIT, RESUME].map(|b| y_of(menu + b));
+        // (The first and the last stay where they are.)
+        let new = [0, 1, 2, 3, 4, 5].map(|i| old[0] + (old[4] - old[0]) * i / 5);
         let left = int(menu + QUIT + W_PLACE);
-        *PANEL.get() = Panel {
-            // (The first and the last stay where they are.)
-            holes: [LOAD, SAVE, QUIT].map(|b| span(menu + b)),
-            plain: (quit.1, y_of(menu + RESUME)),
-            columns: (left, left + int(menu + QUIT + W_WIDTH)),
-        };
+        let columns = (left, left + int(menu + QUIT + W_WIDTH));
+        *MENDED.get() = mend(&old, &new[1..5], int(menu + QUIT + W_HEIGHT), columns);
         st32(button + W_PLACE, ld32(menu + SETTINGS + W_PLACE));
-        let (first, last) = (y_of(all[0]), y_of(all[5]));
-        for (w, i) in all.into_iter().zip(0..) {
-            st32(w + W_PLACE + 4, (first + (last - first) * i / 5) as u32);
+        for (w, y) in all.into_iter().zip(new) {
+            st32(w + W_PLACE + 4, y as u32);
             place(w);
         }
     }
@@ -249,16 +233,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hole_is_filled() {
-        for plain in [(376, 426), (300, 317)] {
-            let mut next = 184;
-            for rows in fill((184, 233), plain, (72, 292)) {
-                assert_eq!(rows.to, next);
-                assert!(rows.from + rows.count <= plain.1);
-                next += rows.count;
+    fn the_old_places_are_covered() {
+        // As at 1920 x 1080 and at 640 x 480.
+        for (old, height) in [
+            ([79, 183, 287, 391, 496], 64),
+            ([35, 84, 132, 180, 229], 30),
+        ] {
+            let new = [1, 2, 3, 4].map(|i| old[0] + (old[4] - old[0]) * i / 5);
+            let rows = mend(&old, &new, height, (88, 362));
+            let mut covered = rows[0].to;
+            for r in &rows {
+                assert!(r.to <= covered);
+                covered = r.to + r.count;
             }
-            assert_eq!(next, 233);
+            // (Shadows and all.)
+            assert!(rows[0].to <= old[1] - height / 12 && covered >= old[3] + height * 5 / 4);
         }
-        assert_eq!(fill((184, 233), (426, 426), (72, 292)).count(), 0);
     }
 }

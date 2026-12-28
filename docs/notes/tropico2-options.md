@@ -24,10 +24,11 @@ members, each `0xc4` bytes: `+0xec` quit, `+0x1b0` save, `+0x274` resume,
   game screen changes.
 
 The panel's picture is black where its buttons are in the stock layout. With
-the buttons elsewhere that showed as black stripes. So after the panel has
-drawn itself (`0x008dffb0`) it is drawn again for each of those places, moved
-so that the plain rows between Quit and Resume lie there, and clipped to the
-button's rectangle (its whole width would double the nail at the left).
+the buttons elsewhere that showed as black stripes, and the shadows painted
+around those places stayed. So after the panel has drawn itself (`0x008dffb0`)
+its rows are drawn again, moved: each button gets those of the nearest old
+place, with the shadow above and below it, and what is left between them gets
+plain ones.
 
 ## Full screen
 
