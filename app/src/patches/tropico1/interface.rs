@@ -78,6 +78,8 @@ const REDRAW_ALL: u32 = 0x004e_7de0;
 
 /// Draws a picture widget (ecx).
 const DRAW_PICTURE: u32 = 0x0050_2660;
+/// How far a picture is moved from its widget's place (x, y).
+const W_OFFSET: u32 = 0x88;
 /// A picture widget's image and the number of the picture in it; the sizes of the records.
 const W_IMAGE: u32 = 0x66;
 const W_PICTURE: u32 = 0x7a;
@@ -197,8 +199,9 @@ impl Layout {
         (pixels(WIDTH), pixels(HEIGHT))
     }
 
+    /// As the game works it out: cut off, not rounded, from more digits than the factor has.
     fn pixels(&self, units: i32) -> i32 {
-        (units as f32 * self.scale) as i32
+        (f64::from(units) * f64::from(self.scale)) as i32
     }
 }
 
@@ -635,10 +638,10 @@ fn on_panel_by((x, y): (i32, i32), (dx, dy): (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// The middle of what a picture widget shows, in the game's layout: a record of its image for
+/// The place and the size in pixels of what a picture widget shows: a record of its image for
 /// each picture, which leads to a part (the one it says is shown), that to the number of its
-/// sprite (the first of a list plus a base), and that to the sprite's place and size in pixels.
-fn sprite_middle(w: u32, l: Layout) -> Option<(i32, i32)> {
+/// sprite (the first of a list plus a base), and that to the sprite.
+fn sprite_rect(w: u32) -> Option<[i32; 4]> {
     let some = |p: u32| (p != 0).then_some(p);
     let picture = some(ld32(some(ld32(w + W_IMAGE))?))? + PICTURE * u32::from(ld16(w + W_PICTURE));
     let part = some(ld32(picture + 0x1e))? + PART * u32::from(ld8(picture + 4));
@@ -647,7 +650,12 @@ fn sprite_middle(w: u32, l: Layout) -> Option<(i32, i32)> {
         sprite += u32::from(ld16(some(ld32(part + 0x12))?));
     }
     let at = some(ld32(part + 0x1a))? + SPRITE * sprite;
-    let [x, y, w, h] = [0, 2, 4, 6].map(|i| f32::from(ld16(at + i) as i16));
+    Some([0, 2, 4, 6].map(|i| i32::from(ld16(at + i) as i16)))
+}
+
+/// The middle of that, in the game's layout.
+fn sprite_middle(w: u32, l: Layout) -> Option<(i32, i32)> {
+    let [x, y, w, h] = sprite_rect(w)?.map(|v| v as f32);
     let units = |pixels: f32| (pixels / l.scale) as i32;
     Some((units(x + w / 2.0), units(y + h / 2.0)))
 }
@@ -655,6 +663,9 @@ fn sprite_middle(w: u32, l: Layout) -> Option<(i32, i32)> {
 /// The panel's picture is drawn in two parts: left of `CUT` at its place, the rest moved to the
 /// right edge of the screen, each cut to its part. (The game also draws a picture into an image
 /// of one pixel, moved there, to find out whether something of it is at a point.)
+///
+/// Its place and its size are rounded each for itself, so that it may end a pixel or two before
+/// the screen's edges: there it is drawn once more, moved by as much.
 unsafe extern "C" fn draw_picture(c: *mut Cpu) {
     let w = (*c).r[ECX];
     if let Some(l) = STATE.get().layout.filter(|_| number(w) == CIRCLE) {
@@ -670,29 +681,65 @@ unsafe extern "C" fn draw_picture(c: *mut Cpu) {
     let Some(l) = STATE.get().layout.filter(|_| number(w) == PANEL) else {
         return original(c, DRAW_PICTURE);
     };
-    let [x, ..] = rect(w);
+    let [x, y, ..] = rect(w);
     let gap = l.width - WIDTH;
-    let clip = [CLIPPED, CLIP_LEFT, CLIP_RIGHT].map(|a| (a, ld32(a)));
-    let (left_end, right_start) = (l.pixels(x + CUT), l.pixels(x + CUT + gap));
-    let (first, last) = if clip[0].1 != 0 {
-        (clip[1].1 as i32, clip[2].1 as i32)
+    let clip = [CLIPPED, CLIP_LEFT, CLIP_TOP, CLIP_RIGHT, CLIP_BOTTOM].map(|a| (a, ld32(a)));
+    let last = [SCREEN_W, SCREEN_H].map(|a| i32::from(ld16(a) as i16) - 1);
+    let clipped = if clip[0].1 != 0 {
+        [1, 2, 3, 4].map(|i| clip[i].1 as i32)
     } else {
-        (0, i32::from(ld16(SCREEN_W) as i16) - 1)
+        [0, 0, last[0], last[1]]
     };
-    for (at, from, to) in [
-        (x, first, last.min(left_end - 1)),
-        (x + gap, first.max(right_start), last),
+    let (left_end, right_start) = (l.pixels(x + CUT), l.pixels(x + CUT + gap));
+    // Where the picture ends, and by how many units it has to be moved to reach the edge.
+    // (As the game works it out: the widget's place, its window's and the picture's offset in
+    // units, then the sprite's place in pixels.)
+    let window = ld32(w + W_WINDOW);
+    let origin = |i: u32| {
+        let units = rect(w)[i as usize] + ld32(window + WIN_PLACES[1] + 4 * i) as i32;
+        l.pixels(units.wrapping_add(ld32(w + W_OFFSET + 4 * i) as i32))
+    };
+    let end = sprite_rect(w).map_or(last, |[left, top, width, height]| {
+        [
+            origin(0) + l.pixels(x + gap) - l.pixels(x) + left + width - 1,
+            origin(1) + top + height - 1,
+        ]
+    });
+    let [by_x, by_y] = [0, 1].map(|i| match last[i] - end[i] {
+        n @ 1..=3 => (n as f32 / l.scale).ceil() as i32,
+        _ => 0,
+    });
+    let left_part = [0, 0, left_end - 1, last[1]];
+    let right_part = [right_start, 0, last[0], last[1]];
+    let below = |[left, _, right, bottom]: [i32; 4]| [left, end[1] + 1, right, bottom];
+    let beside = [end[0] + 1, 0, last[0], last[1]];
+    for (at, down, part, wanted) in [
+        (x, 0, left_part, true),
+        (x + gap, 0, right_part, true),
+        (x, by_y, below(left_part), by_y != 0),
+        (x + gap, by_y, below(right_part), by_y != 0),
+        (x + gap + by_x, by_y, beside, by_x != 0),
     ] {
-        if from > to {
+        let from = |i: usize| clipped[i].max(part[i]);
+        let to = |i: usize| clipped[i].min(part[i]);
+        if !wanted || from(0) > to(2) || from(1) > to(3) {
             continue;
         }
         st32(CLIPPED, 1);
-        st32(CLIP_LEFT, from as u32);
-        st32(CLIP_RIGHT, to as u32);
+        for (a, v) in [
+            (CLIP_LEFT, from(0)),
+            (CLIP_TOP, from(1)),
+            (CLIP_RIGHT, to(2)),
+            (CLIP_BOTTOM, to(3)),
+        ] {
+            st32(a, v as u32);
+        }
         st16(w + W_RECT, at as u16);
+        st16(w + W_RECT + 2, (y + down) as u16);
         // (Entered as we were: it returns from our call, which `keeping_cpu` takes back.)
         keeping_cpu(c, |c| original(c, DRAW_PICTURE));
     }
+    st16(w + W_RECT + 2, y as u16);
     st16(w + W_RECT, x as u16);
     for (a, v) in clip {
         st32(a, v);

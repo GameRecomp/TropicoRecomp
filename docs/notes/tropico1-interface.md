@@ -48,6 +48,10 @@ of the GOG release 2.1.0.14.
   the edges stay on them; the status line is under the right part alone.
 - The panel's picture (widget 333) is drawn twice by `0x00502660`, cut at
   x = 1070, once at each side.
+- The game cuts off the fractions of the picture's size and place, each for
+  itself. In about every other window size a row or column was missing at the
+  bottom or the right, and the world showed there; the last one is drawn once
+  more then, moved.
 - The pages of what is selected reach over the post left of that cut; they are
   cut there too (`0x004e80d0` draws a page, `0x004e81a0` its marked parts, for
   each of which `0x004e7150` sets the clipping).
