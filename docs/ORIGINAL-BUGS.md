@@ -25,6 +25,7 @@ How far each was followed is said with it:
 | [5](#5-build-crashes-in-the-scenario-taiwan) | Tropico | "Build" crashes in the scenario Taiwan | reported; tried, did not happen | no |
 | [6](#6-the-folder-save-is-missing) | Tropico 2 | Saving crashes if the folder `Save` is missing | reported | **handled** |
 | [7](#7-what-the-original-display-code-caused) | both | Faults of the old display code | reported | **do not apply**, mostly |
+| [8](#8-a-number-key-leads-to-a-stranger) | Tropico | A number key leads to another person after the one it was set to has died | tested | **fixed** |
 
 More that players report is under [Reported, not traced](#reported-not-traced).
 
@@ -90,6 +91,17 @@ concern them and were not reproduced: a garbled picture or a crash with the hard
 Tropico 2 has causes in the game too (it draws up to 20,000 times a frame when zoomed out); what was done about it is
 in [notes/tropico2.md](notes/tropico2.md).
 
+### 8. A number key leads to a stranger
+
+Ctrl and a number key remember who or what is chosen, and the key alone leads back there. The game remembers a
+person or a building by its place in a list only. Once the person has died, the place is given to the next who
+comes, and the key leads to them. Now a key forgets a person or a building that is gone, and does nothing until it is
+set again.
+
+**Tested** by having the game set two keys to two people, remove the first and fill the place again: before, the first
+key chose the newcomer; now it chooses nobody, and the second still works. Buildings go the same way in the code; that
+was not tried.
+
 ## Addresses
 
 | # | Program | Where | What |
@@ -103,6 +115,8 @@ in [notes/tropico2.md](notes/tropico2.md).
 | 3 | Tropico | `0x0048b580` | Adds to the treasury and to a statistic |
 | 4 | Tropico | `0x00442ccc`, `0x00442cea` | The answers: no home; the immigrant's mark |
 | 5 | Tropico | `0x0040fb40`, `0x00426450` | A building is made (a free one is used up); its price |
+| 8 | Tropico | `0x0046ac60`, `0x0046ad10` | A number key is set; it is used. The keys are at `0x005f1538` |
+| 8 | Tropico | `0x004f3880` | A place in a list becomes free, where the fix is |
 
 The fixes of Tropico are in `app/src/patches/tropico1/bugs.rs`.
 
@@ -121,7 +135,6 @@ Nothing here was looked for in the program, unless it says so. Most need a saved
 - Soldiers stay in alarm and starve; teachers quit at once whatever they are paid.
 - Bankers' pay ignores the pay cap (the flaw "Cheapskate", the World Bank). Looked at: the World Bank's cap does go
   through all buildings when it is set; no fault was found there, but not everything that sets pay was read.
-- A number key leads to another person after the one it was set to has died.
 - The yearbook puts wages and maintenance together under "wages"; it loses its history after the editor was used.
 - The French GOG release lacks 13 maps.
 
@@ -133,5 +146,7 @@ Nothing here was looked for in the program, unless it says so. Most need a saved
   them.
 - The second ship is not recognised in the fifth mission of the campaign.
 - The page of the demography overflows above about 200 captives (confirmed by the developer).
-- The island's log repeats old messages about buildings after loading; the same strength can be chosen twice.
+- The island's log repeats old messages about buildings after loading.
+- The same strength can be chosen twice. Looked at: the page is a list with a box to tick for each strength, and the
+  two are read from different lines of it; no way to choose one twice was found in this version.
 - Games saved while paused were broken; the game's patch 1.2 corrected that.
