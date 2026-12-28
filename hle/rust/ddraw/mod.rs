@@ -21,6 +21,7 @@ use crate::gdi32;
 use crate::host;
 use blit::{Rect, Surface};
 use rc_runtime::{clock, imports, process, thread};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 
@@ -60,7 +61,9 @@ const DDBLTFAST_SRCCOLORKEY: u32 = 1;
 const DDCKEY_SRCBLT: u32 = 8;
 
 const VERSIONS: usize = 8;
-const OBJECTS: usize = 4096;
+/// More objects than this are a leak. (Tropico 2 has a texture for every tile of ground and every
+/// sprite in view: some ten thousand on a large screen, seen from afar.)
+const OBJECTS: usize = 1 << 20;
 /// A frame the same as the last one shown, shown less than this long ago, is counted but not
 /// drawn again (the game copies to the screen more than once in a loop).
 const SAME_FRAME_MS: u64 = 100;
@@ -103,6 +106,8 @@ struct Display {
     paced: u64,
     /// Index 0 stays empty.
     objects: Vec<Option<Object>>,
+    /// The places in it given back; the first one is taken next.
+    vacant: BTreeSet<usize>,
     w: u32,
     h: u32,
     bpp: u32,
@@ -129,6 +134,7 @@ struct Display {
 
 static DISPLAY: Mutex<Display> = Mutex::new(Display {
     objects: Vec::new(),
+    vacant: BTreeSet::new(),
     w: 640,
     h: 480,
     bpp: 16,
@@ -340,8 +346,8 @@ impl Display {
         if self.objects.is_empty() {
             self.objects.push(None);
         }
-        let i = match self.objects.iter().skip(1).position(Option::is_none) {
-            Some(i) => i + 1,
+        let i = match self.vacant.pop_first() {
+            Some(i) => i,
             None if self.objects.len() < OBJECTS => {
                 self.objects.push(None);
                 self.objects.len() - 1
@@ -356,6 +362,12 @@ impl Display {
             rgb: None,
         });
         i
+    }
+
+    fn drop_object(&mut self, i: usize) {
+        if self.objects[i].take().is_some() {
+            self.vacant.insert(i);
+        }
     }
 
     fn at(&mut self, i: usize) -> Option<&mut Object> {
@@ -945,7 +957,7 @@ stdcall! {
                     if let Some(b) = d.at(back).map(|b| b.s) {
                         rc_platform::gpu_free(b.picture);
                         vm::heap_free(b.pixels);
-                        d.objects[back] = None;
+                        d.drop_object(back);
                     }
                 }
                 vm::heap_free(pixels);
@@ -954,7 +966,7 @@ stdcall! {
                 }
             }
             // The guest interfaces stay allocated: stale pointers fail loudly.
-            d.objects[o] = None;
+            d.drop_object(o);
         }
         refs
     }
