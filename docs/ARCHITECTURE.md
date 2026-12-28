@@ -138,7 +138,7 @@ site. The page can also pack a stored game into the program for Windows, Linux, 
 ```
 app/                 the program: start screen, library, start of a game, patches
 android/             manifest and activity of the Android app (tools/build-android; iOS: tools/build-ios)
-docs/                this, PLAN, TARGETS, RESEARCH, WORKFLOWS, RUST-PORT, notes/
+docs/                this, PLAN, TARGETS, RESEARCH, WORKFLOWS, RUST-PORT, ORIGINAL-BUGS, notes/
 games/               one directory per game: game.toml, scenarios/
 hle/                 the Windows replacement
 platform/            SDL3: window, input, sound, text, settings, menus

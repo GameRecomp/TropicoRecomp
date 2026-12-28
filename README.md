@@ -96,6 +96,7 @@ cargo test
 | [docs/RUST-PORT.md](docs/RUST-PORT.md) | The rewrite in Rust and what was checked where |
 | [docs/TARGETS.md](docs/TARGETS.md) | What the two executables look like |
 | [docs/RESEARCH.md](docs/RESEARCH.md) | Other static recompilation projects |
+| [docs/ORIGINAL-BUGS.md](docs/ORIGINAL-BUGS.md) | Faults of the original games and what was done about them |
 | [docs/notes/](docs/notes/) | What was found about the games |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | The rules, in short |
 
