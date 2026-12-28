@@ -40,22 +40,23 @@ pub fn open(rate: i32, channels: i32) -> bool {
     true
 }
 
-/// A sound, decoded.
+/// A sound.
 pub struct Sound(NonNull<MIX_Audio>);
 
 impl Sound {
-    /// Decode a sound from memory (copied).
+    /// Takes a sound from memory (copied). It is decoded as it is played, by the mixer's thread:
+    /// all of a piece of music at once would hold up the game for a third of a second and more.
     pub fn load(data: &[u8]) -> Option<Sound> {
         if mixer().is_null() {
             return None;
         }
-        // SAFETY: the data lives during the call, and predecoding copies it.
+        // SAFETY: the data lives during the call, and the mixer reads all of it then.
         unsafe {
             let io = SDL_IOFromConstMem(data.as_ptr().cast(), data.len());
             if io.is_null() {
                 return None;
             }
-            NonNull::new(MIX_LoadAudio_IO(mixer(), io, true, true)).map(Sound)
+            NonNull::new(MIX_LoadAudio_IO(mixer(), io, false, true)).map(Sound)
         }
     }
 
