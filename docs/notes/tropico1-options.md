@@ -3,8 +3,8 @@
 What we learned about how the game builds its options page, for the patches
 `options.rs` and `fullscreen.rs` in `app/src/patches/tropico1/`: settings that do
 nothing on this runtime are off the page, and so are the resolution and the full
-screen, which the settings menu has; a box opens that menu. Addresses are in `Tropico.EXE` (GOG 2.1.0.14; the German and
-English releases have the same executable).
+screen, which the settings menu has; a box opens that menu. Addresses are in `Tropico.EXE` (GOG 2.1.0.14; the releases
+in all five languages have the same executable).
 
 ## The page
 
