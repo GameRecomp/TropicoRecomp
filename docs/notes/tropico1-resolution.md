@@ -137,7 +137,7 @@ resolution patch found the error and moved the box by numbers measured at
 ## Following the window
 
 With `resolution = window` (config.json; "This window's size" in the browser
-player) slot 4 is the size the game is shown in (`rc_plat_area`: the window,
+player) slot 4 is the size the game is shown in (`rc_platform::area`: the window,
 the screen in full screen, the page in a browser) divided by the scale, and
 the game plays everything there:
 

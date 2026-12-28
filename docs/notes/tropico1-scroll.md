@@ -24,9 +24,9 @@ the edge and in the middle, and watchpoints on what changed.
 ## Dragging
 
 The runtime gives every pointer event its source: mouse, touch or pen (SDL
-marks the mouse events it makes from a finger or a pen), and lets a game
-project filter the input before the game gets it (`rc_set_input_filter`,
-`rc_input_deliver`).
+marks the mouse events it makes from a finger or a pen), and lets a patch
+filter the input before the game gets it (`set_filter` and `deliver` in
+`hle/rust/user32/input.rs`).
 
 A press of the left button is held back when there is a map and the press
 is on it: with a mouse or a pen, when the map is the widget under it; with

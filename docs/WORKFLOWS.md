@@ -98,11 +98,23 @@ overrides it for one run: `RC_RESOLUTION` (`window x1.5`, `screen`, `1920x1080`,
 
 ## Debugging wrong behaviour
 
-A crash or fatal error of a player's run is in `crash.log` in the folder of the settings (the last one only).
+A crash or fatal error of a player's run is in `crash.log` in the folder of the settings (the last one only), with the
+last events and the stack. On Unix that includes an abort in a library or the graphics driver.
 
 In order of cost: compare the import trace with a known-good run; log at a patch point of the function in question;
 run it in the difftest; run your own copy of the game on Windows or under Wine with API tracing, as an aid only.
 Record what was learned in `docs/notes/`, as addresses and our own words. No disassembly listings, no decompiled bodies.
+
+## Measuring speed
+
+- With `RC_CLOCK=virtual` a run repeats exactly, but there are no rests: how fast a game is shows only with
+  `RC_CLOCK=real`. Compare two builds on the same scene, one after the other, with nothing else running: other work on
+  the cores doubles the times. `RC_FPS=max` lifts the frame limit.
+- `RC_SHOW_FPS=extended` shows where the time goes. It costs about a millisecond a frame in Tropico 2.
+- `SDL_VIDEO_DRIVER=offscreen` draws in software unless `RC_GPU=1`. Without a window the driver is hardly ever told to
+  start, so its time is not that of a real one.
+- Measure at 1920x1080, 2560x1440 and 3840x2160 (`RC_OUTPUT_SIZE=WxH`): much of the time goes by the pixels.
+- `RC_PROFILE=FILE` names the translated functions for `perf`.
 
 ## Adding an HLE function
 

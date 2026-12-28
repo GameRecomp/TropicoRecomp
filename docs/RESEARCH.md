@@ -291,7 +291,7 @@ Avoid: the Windows-only host; it does not give us Linux, macOS or the web.
 |---|---|---|---|
 | Lifter language | C, C++, Python, Rust | Rust | Required; also the only choice here that makes a browser build realistic |
 | Decoder | udis86, Zydis, Capstone, SLEIGH, iced | `iced-x86` | Pure Rust, no C dependency, compiles to `wasm32` |
-| Output | assembly, C++, C | C11, and native code from the same IR (Cranelift) | C compiles with any compiler and is easy to read and debug; native code is what a browser can make from the user's copy in seconds |
+| Output | assembly, C++, C | Machine code (Cranelift) and WebAssembly from one IR | Made from the user's copy in seconds, on their machine or in a browser. (Until December 2026 also C11, which was easy to read but needed a compiler) |
 | Discovery | Ghidra/IDA exports, own analysis | Own analysis, no external tool | Must run in a browser; Tropico 1 gives relocations and a thunk table |
 | x87 | double, exact softfloat, mixed | Double with tracked control word, exact mode per function | Little x87 in Tropico 1; exactness has a real cost; decide by tests |
 | Fallback for unlifted code | none (fatal), interpreter, JIT | None; fatal with a report | Simpler, honest, and Tropico 1 has full relocations |

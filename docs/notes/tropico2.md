@@ -1,11 +1,11 @@
 # Tropico 2: what it took to run
 
-Tropico 2 (`Tropico2.exe`, GOG 2.1.0.14) runs from the command line, built
-from the user's own copy as Tropico 1 is (`recomp lift orig/t2/app --game
-tropico2`, then the `tropico2` target), and the converter makes it. Its patches:
+Tropico 2 (`Tropico2.exe`, GOG 2.1.0.14) is translated and run by the same
+program as Tropico. Its patches:
 widescreen ([tropico2-resolution.md](tropico2-resolution.md)), scrolling
 by dragging the map ([tropico2-scroll.md](tropico2-scroll.md)), and the
-full screen box and text fields ([tropico2-options.md](tropico2-options.md)).
+menu's entry, full screen and text fields ([tropico2-options.md](tropico2-options.md)),
+and faults of the game ([ORIGINAL-BUGS.md](../ORIGINAL-BUGS.md)).
 
 ## Finding the code without relocations
 
@@ -67,7 +67,7 @@ island generator never finished.
   can draw as the rasteriser would (one texture by points, wrapped or
   clamped, times the vertex colour or not, blended by alpha or not; draws
   that show nothing are left out) into the target's picture there, which
-  stays there: the target's pixels become a key colour (`RC_DD_WORLD_KEY`)
+  stays there: the target's pixels become a key colour (`WORLD_KEY`)
   that shows it. A frame is made of the world there (filled in the colour
   the whole surface was filled with, then the world drawn), then the 2D
   interface copied and written onto the pixels here (about 40 copies and
@@ -76,9 +76,9 @@ island generator never finished.
   frame is shown as the picture with the pixels here over it where they
   are not the key. Nothing comes back from the hardware, except where the
   pixels are needed whole: a copy of part of such a surface, a DC, a flip,
-  another drawing onto it after it was written on (a lock, a copy, or a
-  queue drawn here: when new textures are made, after a zoom, a queue can
-  hold one the hardware cannot draw), a screenshot. The textures are kept
+  a queue drawn here (when new textures are made, after a zoom, one can
+  hold a texture the hardware cannot draw), a screenshot. A queue for the
+  hardware over what was written has that laid onto the picture first (below). The textures are kept
   there, checked against a sum of their texels once a queue and made anew
   when it differs. It differs from the
   rasteriser in single pixels at tiles' edges. At 1920x1080 (in a virtual
@@ -140,6 +140,19 @@ Now only what was written where the second drawing goes is laid onto the picture
 Also, the game empties the small textures of its people with `Blt` between its draws, and each
 time all that was queued was drawn (three to seven times a frame); now that happens only when the
 surface takes part in the queue.
+
+## The whole screen, three times a frame
+
+The game clears its picture, draws the bar at the bottom, and copies all of it to the primary surface, where it is compared
+with what was shown last (`ddraw/over.rs`). Each went over the whole screen, some 40 MB a frame at 2560x1440, though most
+of it is only the key colour. The game also locks the whole surface about 13 times a frame to write its texts, without
+saying where. So the copy looks once which tiles of 128x32 are empty (`ddraw/empty.rs`), and clearing, copying and
+comparing leave out those that were and still are. That took the Windows part of a frame from 5.7 to 4.9 ms at 2560x1440
+and from 11.6 to 8.0 at 3840x2160 (a new game, Intel Iris Plus 655 through virgl). A temporary build compared the result with
+the whole picture in 1,400 frames and seven changes of size: no pixel differed.
+
+These passes run on four cores at most: they wait for the memory, so more are no faster, and one that another program
+takes away holds up all.
 
 ## The frame rate display measured itself
 

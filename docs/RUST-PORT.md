@@ -37,10 +37,10 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | a5d35c9, ea095be | Cultures' sprite blitters replaced | Not applicable |
 | 7ad0480, d67f411 | Several languages of a game, games shipped with the program | Taken |
 | d9c167b, 7f42308, 28723c9 | Fixed pictures and movies on a wide screen | Not applicable: Tropico's own patches do this |
-| 5141413, 0f4dd82, ccf439d, 012e3ea, e51da2f | Buttons in Cultures' options windows | Not applicable; the menu opens with F12, a gamepad or the start screen |
+| 5141413, 0f4dd82, ccf439d, 012e3ea, e51da2f | Buttons in Cultures' options windows | Not applicable; the menu opens with F12, a gamepad, the start screen, or "Recomp Options" in the games' own menus |
 | 9f67919 | Dragging the map | Tropico has its own |
 | 6126128, 1be4075, 6cedd78, b6af49e, b06daee, b2b0648, 9e981c8 | Resolution as a factor of the window, interface scale, window's least size | Taken, with an interface size on top ([Tropico](notes/tropico1-interface.md), [Tropico 2](notes/tropico2-resolution.md)) |
-| b44788f | Original faults, limits, intro skip, pointer size, screenshots | Intro skip, pointer size and screenshots taken; faults and limits are Cultures' |
+| b44788f | Original faults, limits, intro skip, pointer size, screenshots | Intro skip, pointer size and screenshots taken; faults and limits are Cultures'; Tropico's have [a list of their own](ORIGINAL-BUGS.md) |
 | 85d686a, 4a3d52d, 0414355, 87e33a0 | Upscaling filters, smoothed pointer, on-screen keyboard, menu languages | Taken |
 | 15437dc | Touch and pen gestures | Not taken, by decision |
 | a279efe | The wheel's direction | Not applicable: right here already |
@@ -62,6 +62,7 @@ Every one was looked at. "Taken" means its state at 1.0.0, merged with what Trop
 | Browser | Firefox: both games added from their installers and played into a new game, the settings over it | Work. Other browsers not tried |
 | Linux, ARM64 | `tropico1` menu, emulated | The same |
 | | `tropico2` newgame, emulated | Not confirmed: the run ended without a picture, and was not looked into |
+| | Tropico 2 at 1920x1080, 2560x1440 and 3840x2160, drawn by an Intel graphics card of the host (virgl); changes of the resolution in play, by script | Work, but for the open point in [PLAN.md](PLAN.md) |
 | Android | The package builds and is signed | Not run |
 | iOS | Type check; a test writes code into the section and finds it again | Not built or run |
 | macOS; Windows on ARM | Type checks | Not built or run |

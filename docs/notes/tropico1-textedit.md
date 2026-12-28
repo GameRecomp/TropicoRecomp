@@ -52,7 +52,7 @@ Cancel cancels, as they do when no name is being edited.
 ## The on-screen keyboard
 
 While a field is edited, the host is told where it is
-(`rc_plat_text_input`), so that it may show its on-screen keyboard (on
+(`rc_platform::text_input`), so that it may show its on-screen keyboard (on
 Android, in a phone's browser) and keep the field in sight: the editing is
 the function at 0x503760 (thiscall, the field), wrapped. A field's place is
 in virtual units (3200 x 2400, turned into pixels by the floats at

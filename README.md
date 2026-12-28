@@ -18,12 +18,10 @@ recompilation") and runs on a small replacement for the parts of Windows and Dir
 
 | | Game | What you need |
 |-|------|---------------|
-| <img src="tools/icons/tropico1.svg" width="32" alt=""> | **Tropico** | the GOG installer, English or German (`setup_tropico_2.1.0.14.exe`) |
-| <img src="tools/icons/tropico2.svg" width="32" alt=""> | **Tropico 2: Pirate Cove** | the GOG installer, English or German (`setup_tropico2_2.1.0.14.exe`) |
+| <img src="tools/icons/tropico1.svg" width="32" alt=""> | **Tropico** | the GOG installer, in English, German, Spanish, French or Italian (such as `setup_tropico_2.1.0.14.exe`) |
+| <img src="tools/icons/tropico2.svg" width="32" alt=""> | **Tropico 2: Pirate Cove** | the GOG installer, in English, German, Spanish, French or Italian (such as `setup_tropico2_2.1.0.14.exe`) |
 
-Several languages of a game can be added side by side. GOG's Spanish, French and Italian installers are taken too if
-their executables are the same as the English one's, as the German one's are; we have not had them to try.
-Other releases are refused: the translation is made for these executables.
+Several languages of a game can be added side by side.
 
 ## How to play
 
@@ -56,10 +54,10 @@ The games keep their own mouse and keyboard controls. The program adds:
 
 | | |
 |-|-|
-| Settings menu | **F12** |
+| Settings menu | **F12**, or "Recomp Options" in the game's own menu or options |
 | Full screen | **Alt+Enter** |
 | Screenshot (PNG) | **Print** or **F11** |
-| Move the map | drag it with the mouse or a finger |
+| Move the map | drag it with the mouse, a finger or a pen |
 | Two fingers pinched | zoom |
 
 | Gamepad | |
@@ -75,11 +73,20 @@ The games keep their own mouse and keyboard controls. The program adds:
 ### Settings
 
 The menu sets the resolution (the window's or the screen's size, larger figures at ×1.5 to ×3, or a fixed size,
-widescreen included), the size of the games' interface, how the picture is scaled (pixel exact, smooth, and
-filters such as xBR, FSR or CRT), a frame limit and the mouse pointer. They are stored in `config.json`
+widescreen included), full screen, the size of the games' interface, Tropico 2's bar in one piece or in two, how the
+picture is scaled (pixel exact, smooth, and filters such as xBR, FSR or CRT), a frame limit (60 at first), the mouse
+pointer and the frame rate shown. A new resolution applies while playing, in Tropico 2 once no dialog is open.
+They are stored in `config.json`
 in the program's folder (Linux `~/.local/share/tropicorecomp/tropico/`, Windows `%APPDATA%\tropicorecomp\tropico\`).
 Saved games are in `tropicorecomp/tropico1/` and `tropicorecomp/tropico2/` beside it
 (iOS: the app's folder in the Files app).
+
+### If something goes wrong
+
+After a crash, `crash.log` beside `config.json` says where it happened: please attach it to a report. A choice in the
+settings menu, "Extended" for the frame rate, shows whether the time goes to the game, to our replacement of Windows or
+to the graphics card. Faults that the original games have, corrected or not, are in
+[docs/ORIGINAL-BUGS.md](docs/ORIGINAL-BUGS.md).
 
 ## For developers
 

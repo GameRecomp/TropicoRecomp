@@ -93,6 +93,10 @@ their code is in `app/src/patches/<id>/`, one file per subject, and how each was
 - **Threads** of the guest run cooperatively, one at a time, each on a fiber (on macOS and Android a host thread that
   runs only while it holds a baton; in the browser JSPI). A thread gives way in `Sleep`, the message pump and the clock.
 - **Rest**: a program that waits by spinning rests now and then on the real clock.
+- **Crashes** (`fault.rs`, `log.rs`): a fault, a panic or, on Unix, an abort in a library is written to `crash.log` with
+  the last events and the stack; then the program ends as it would have.
+- **Where the time goes** (`timing.rs`): the game, our Windows replacement, the graphics card and its driver, showing
+  the frame, waiting. The extended frame rate display shows it.
 - **Clock**: `RC_CLOCK=virtual` makes time advance by 100 µs per reading and by what `Sleep` asks for. Scripted runs
   use it; sound then counts as played by that clock too.
 
@@ -104,7 +108,9 @@ games import. Written from public documentation and observation; no code of Wine
 - **DirectDraw** keeps surfaces in guest memory. Beside the games' display modes it lists the ones a patch asks for.
 - **Direct3D 7** (Tropico 2's world: pre-transformed, textured triangles) draws with a software rasteriser on all
   cores, or with the graphics card through SDL's renderer; then the world stays there and the 2D interface is laid
-  over it.
+  over it. Small textures share a large one, so that a frame takes a few draw calls (`d3d/atlas.rs`). Of the surface
+  over the world only the tiles that changed are sent (`over.rs`), and tiles that show nothing but the world are not
+  cleared, copied or compared (`empty.rs`).
 - **Frames**: a copy to the primary surface counts as a frame, but is shown when the program next looks for messages,
   since games copy each changed part by itself. A frame equal to the last is not drawn again.
 - **Miles** plays through SDL3_mixer.
@@ -114,8 +120,8 @@ games import. Written from public documentation and observation; no code of Wine
 
 On SDL3: window, input (mouse, keyboard, gamepad, touch), text, sound, the settings (`config.json`), and the menus
 (egui, drawn with SDL's renderer). Nothing above it calls SDL. The picture may be scaled by filters (shaders for
-Vulkan, Metal and Direct3D 12). `draw3d.rs` is what Direct3D needs of the graphics card, `parallel.rs` shares work
-among the cores.
+OpenGL and OpenGL ES, and through SDL's GPU renderer for Vulkan, Metal and Direct3D 12). `draw3d.rs` is what Direct3D needs of the graphics card, `parallel.rs` shares work
+among the cores, all of them for drawing, four for passes over a picture's memory.
 
 A finger is a mouse with one button: it presses where it lies still or lifts, a second finger pinches the wheel.
 

@@ -83,9 +83,8 @@ under two seconds.
 What `recomp lift` makes of it (2026-11-15): all 359,672 instructions
 lift, x87 included. The only traps are deliberate: guards of `div`/`idiv`,
 `int3` padding, and 16 `int 6` in the C runtime's Pentium FDIV workaround,
-where execution must never arrive. The generated C is 62.2 MB in 23 files
-and compiles with clang `-O1 -Wall -Wextra`, without warnings, in 21 s on
-16 cores (3 min 40 s of CPU).
+where execution must never arrive. (The C this project generated then was
+62.2 MB; today native code and WebAssembly are made directly.)
 
 With the game's `binkw32.dll`, which is lifted with it (773 functions,
 every byte classified), the program has 5,587 functions. The native back
@@ -115,8 +114,9 @@ and the x87 helpers jump into each other's middle.
 The executable has a software renderer (the installer's safe-mode launcher
 passes `-s`) and a hardware mode. Its text mentions both Direct3D errors and
 an OpenGL requirement for hardware mode, yet no OpenGL DLL name appears among
-the plain strings. How hardware mode reaches its API is an open question for
-M2.
+the plain strings. The runtime offers Tropico no Direct3D, so the game uses
+its software renderer, whose slow routines are drawn by code of our own
+([notes/tropico1-drawing.md](notes/tropico1-drawing.md)).
 
 ### Game data (read by the game itself; we do not parse it)
 
@@ -174,7 +174,7 @@ case-insensitive and accept both slash directions.
 | `VERSION.dll` | 3 |
 | `ole32.dll` | 3 |
 | `WINMM.dll` | 1 |
-| `DDRAW.dll` | 1 (`DirectDrawCreateEx`, so DirectDraw 7 and probably Direct3D 7) |
+| `DDRAW.dll` | 1 (`DirectDrawCreateEx`, DirectDraw 7 and Direct3D 7) |
 
 ### What this means
 
@@ -189,6 +189,7 @@ Tropico 2 is the harder target, which is why it comes second:
 - **Different engine** (Frog City, not PopTop), so nothing game-specific
   carries over. Everything generic does: the recompiler, the runtime, the
   kernel32/user32/gdi32 HLE, Miles and Bink.
-- **Probably 3D through DirectDraw 7 / Direct3D 7**, which needs a
-  fixed-function renderer on `SDL_GPU`.
-- **COM** through `ole32` (three functions), to be examined.
+- **3D through Direct3D 7**: transformed, textured triangles only, drawn by a
+  rasteriser of ours or the graphics card ([notes/tropico2.md](notes/tropico2.md)).
+- **COM** through `ole32` (three functions): the game runs with the one class
+  it asks for refused.

@@ -26,8 +26,7 @@ media = [
   { file = "setup_tropico2_german_2.1.0.14.exe", kind = "inno", size = 1173946208, sha256 = "933b8ba0940431f44e887bbb65de4cac9cedc1002c7bfab05a000e2749c6357d" },
 ]
 
-# GOG sells these too. Not seen by us: they work if their programs are the ones below, as the
-# German release's are.
+# The same programs as the English release's.
 [[variant]]
 id = "gog-es"
 store = "gog"

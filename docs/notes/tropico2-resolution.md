@@ -210,7 +210,7 @@ put them, and they are only drawn elsewhere:
   right and down by half of what the screen is larger than the size's own, for that
   call, and back after.
 - The pointer over a dialog (where it is drawn) is moved back by as much
-  before the program sees it (`rc_set_pointer_map`, applied by user32 to every
+  before the program sees it (`set_pointer_map`, applied by user32 to every
   pointer event; a scripted click stays where the script last moved the
   pointer, as a device's would).
 

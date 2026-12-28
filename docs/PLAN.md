@@ -25,8 +25,8 @@ Android and iOS, and in the browser, from the player's own copy.
 | Part | State |
 |---|---|
 | Recompiler | Both games lift without unmodelled instructions; every form agrees with the real CPU, native and as WebAssembly |
-| Tropico | Movies, menus, random maps and the island run, with sound; any resolution, following the window |
-| Tropico 2 | Movies, menus, campaign and new games on a generated island; any resolution, its interface at five sizes |
+| Tropico | Movies, menus, random maps and the island run, with sound; any resolution, following the window; six faults of the original corrected |
+| Tropico 2 | Movies, menus, campaign and new games on a generated island; any resolution, its interface at five sizes; two faults of the original corrected, a third handled |
 | Program | One for both games, with start screen, settings, gamepad and filters |
 | Systems | See [RUST-PORT.md](RUST-PORT.md) for what has run where |
 
@@ -37,6 +37,11 @@ Android and iOS, and in the browser, from the player's own copy.
 3. Sound over a whole movie checked for sync.
 4. Signing the programs for Windows and macOS (paid certificates).
 5. Copies other than GOG's.
+6. Tropico 2 was reported to crash now and then when the resolution changes while playing. Some hundred changes by
+   script did not make it happen; a `crash.log` is needed.
+7. Tropico 2's speed late in a game and seen from afar: it makes 35,000 to 146,000 calls a frame.
+8. The faults of the original games that are only reported so far ([ORIGINAL-BUGS.md](ORIGINAL-BUGS.md)); most need a
+   saved game.
 
 ## Decisions taken
 

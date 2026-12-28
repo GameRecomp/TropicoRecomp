@@ -69,7 +69,7 @@ the dialog closes. Keys come to it as messages (`'kydn'`, `'char'`,
 
 So the field is typed into while its behaviour is attached and its window
 shown; `textedit.rs` tells the host its rectangle (where it is drawn,
-`tropico2_drawn_by`), for an on-screen keyboard (`rc_plat_text_input`).
+`drawn_by`), for an on-screen keyboard (`rc_platform::text_input`).
 
 Unlike Tropico's ([tropico1-textedit.md](tropico1-textedit.md)), a click on
 OK while a name is typed works: the dialog saves under that name.
