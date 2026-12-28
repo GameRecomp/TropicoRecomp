@@ -87,6 +87,7 @@ hooks = [
     0x008674e0, # resolution: the height of a screen-size setting
     0x008df1d0, # resolution: the hit test (the window that gets the mouse at a point)
     0x008dce40, # resolution: a window is destroyed
+    0x00644b50, # resolution: a gauge of the HUD is given its value
     0x008eb180, # textedit: a behaviour is attached to its window
     0x008eb670, # textedit: and detached
     0x008d1130, # fullscreen: the game goes full screen
@@ -104,10 +105,7 @@ points = [
     0x006a80af, # resolution: and the world's
     0x006c3164, # menu: the game's menu is laid out
     0x006d51d7, # resolution: a settings control's title, just looked up
-    0x006d656f, # resolution: a radio button's text, just looked up
     0x006d2129, # resolution: a control's status-line text, just looked up
-    0x006d66a1, # resolution: a radio group is given its variable
-    0x006d2e52, # resolution: the settings page's handler of changes, at 'rend'
     0x008d0d0d, # fullscreen: the start-up reads the full screen preference
     0x008b9504, # scroll: the device reads "reduced graphics shifting" (no edge scrolling)
     0x008b950b, # scroll: and has

@@ -15,14 +15,6 @@ use rc_runtime::hostfs;
 /// The texts.
 #[derive(Clone, Copy)]
 pub enum Text {
-    /// The title of the filter's choice, on the graphics page.
-    Filter,
-    /// Its buttons.
-    Nearest,
-    Linear,
-    /// Their texts in the status line.
-    NearestHint,
-    LinearHint,
     /// The graphics page's box that was "Reduced Graphics Shifting".
     NoEdgeScroll,
     NoEdgeScrollHint,
@@ -66,39 +58,6 @@ const LANGUAGES: [Language; 5] = [
 /// status line are parted by '*'.
 fn texts(text: Text) -> [&'static str; LANGUAGES.len()] {
     match text {
-        Text::Filter => [
-            "Scaling:",
-            "Skalierung:",
-            "Escalado:",
-            "Mise à l'échelle :",
-            "Scalatura:",
-        ],
-        Text::Nearest => ["Nearest", "Nächster", "Vecino", "Plus proche", "Più vicino"],
-        Text::Linear => ["Linear", "Linear", "Lineal", "Linéaire", "Lineare"],
-        Text::NearestHint => [
-            "The game screen is scaled to the window by whole pixels.*\
-             Sharp, but uneven at a scale such as 1.5x.",
-            "Der Spielbildschirm wird mit ganzen Pixeln auf das Fenster skaliert.*\
-             Scharf, aber ungleichmäßig bei einer Skalierung wie 1,5x.",
-            "La pantalla de juego se escala a la ventana por píxeles enteros.*\
-             Nítida, pero desigual con una escala como 1,5x.",
-            "L'écran de jeu est mis à l'échelle de la fenêtre par pixels entiers.*\
-             Net, mais inégal à une échelle comme 1,5x.",
-            "La schermata di gioco è scalata alla finestra per pixel interi.*\
-             Nitida, ma irregolare con una scala come 1,5x.",
-        ],
-        Text::LinearHint => [
-            "The game screen is scaled to the window smoothly.*\
-             Even at any scale, but softer.",
-            "Der Spielbildschirm wird weich auf das Fenster skaliert.*\
-             Gleichmäßig bei jeder Skalierung, aber weicher.",
-            "La pantalla de juego se escala a la ventana de forma suave.*\
-             Uniforme con cualquier escala, pero más suave.",
-            "L'écran de jeu est mis à l'échelle de la fenêtre en douceur.*\
-             Régulier à toute échelle, mais plus doux.",
-            "La schermata di gioco è scalata alla finestra in modo morbido.*\
-             Uniforme a ogni scala, ma più morbida.",
-        ],
         Text::NoEdgeScroll => [
             "No Edge Scrolling",
             "Kein Rand-Scrollen",
@@ -208,10 +167,6 @@ mod tests {
     fn texts_fit_the_character_set() {
         for i in 0..LANGUAGES.len() {
             for text in [
-                Text::Filter,
-                Text::Nearest,
-                Text::NearestHint,
-                Text::LinearHint,
                 Text::NoEdgeScroll,
                 Text::NoEdgeScrollHint,
                 Text::RecompOptions,
@@ -219,6 +174,6 @@ mod tests {
                 assert!(!encode(texts(text)[i]).contains(&b'?'));
             }
         }
-        assert_eq!(encode("Nächster"), b"N\xe4chster");
+        assert_eq!(encode("Größe"), b"Gr\xf6\xdfe");
     }
 }

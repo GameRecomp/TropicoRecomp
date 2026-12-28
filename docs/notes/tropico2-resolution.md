@@ -168,7 +168,11 @@ hold its pieces too high. So:
 
 - the HUD's part (the root's `+0x198`) is drawn lower by the extra height,
   as dialogs are drawn moved (below);
-- what the game places while the part is drawn, from its rectangle as moved
+- the two gauges at the left are sized and placed by `0x00644b50` (thiscall on
+  the bar: the gauge, its value) while the bar is drawn, when a value changed:
+  the part is put back to its place in the layout for that call, else the gauge
+  stuck out of its frame, by as much as the part is moved, for a picture;
+- what else the game places while the part is drawn, from its rectangle as moved
   then, is moved back by as much after; but not a window it takes out of
   hiding (at x -10000) then, such as the view of a building in the wheel,
   which is placed relative to its parent (moved as well, the view was black
@@ -210,39 +214,35 @@ put them, and they are only drawn elsewhere:
   pointer event; a scripted click stays where the script last moved the
   pointer, as a device's would).
 
+## The strategic map
+
+Its window (vtable `0x0093c640`, in the world's part) is as large as the
+screen, but its picture, zones (`0x0093c8bc`) and flags are art made for each
+size: as wide as the size, and as high as is free above the HUD (1280x751 at
+1280x1024). On a larger screen it was at the top left, with DirectDraw's colour
+for "the world on the hardware shows here" (a purple) beside it. The game draws
+it whole in every frame. Once it has (`0x008de6e0` for the window), what it drew
+is shown larger from the surface it composes on (`rc_hle::ddraw::enlarge`): as
+large as fits above the HUD, and around it the same picture, darkened. The
+pointer over the map is moved to where the game has what is shown there.
+
 ## The settings' graphics page, and the scale
 
 The game screen is the window's size (or config.json's WxH) divided by 1x,
 1.5x, 2x, 2.5x, 3x, 4x or 5x, as long as that leaves at least 640x480 (else
 by the next smaller one that does), shown as large as fits; the interface
 takes the largest of the game's sizes that fits that screen. The scale and
-the full screen are chosen in the settings menu, so the page (`'_rpg'`, the
-book's right page, at `+0x3fc` of the book) shows neither: once the book has
+the full screen are chosen in the settings menu, and so is the filter; the
+page's 3D mode (`'rend'`: hardware or software) means nothing here. So the page
+(`'_rpg'`, the book's right page, at `+0x3fc` of the book) shows none of them: once the book has
 laid the page out (`0x006da010`, thiscall on the book), the patch hides the
-box `'full'`, the resolution's slider `'reso'` and the line above it, and
-moves the rest up into the box's row. The controls stay in the page, so the
+box `'full'`, `'rend'`, the resolution's slider `'reso'` and the lines above
+the two, and moves the rest up into the box's row. The controls stay in the page, so the
 game's code that sets them is untouched.
-
-The page's 3D mode (`'rend'`: hardware or software; here Direct3D is always
-drawn by DirectDraw, so it means nothing) is the filter's choice, nearest or
-linear.
 
 Outside the game screen (the menus) the size setting is kept at the
 interface size for the scale, from the message loop.
 
-- A radio group is made by `0x006d5eb0` (thiscall: the page's name, the
-  group's): each button's
-  text at `0x006d656a` (the button's number at `[ebp-0x18]`) and its
-  status-line text by `0x006d20e0` (`'hint'`, at `0x006d2124`; two lines
-  parted by `*`). At `0x006d66a1` the group has been given the variable it
-  shows and sets (`+0xc0`, for `'rend'` `0x009b6840`). The title shown is
-  the one the page's builder looks up after making a control (`0x006d51d2`,
-  the control's name at `[ebp-0x2c]`); the patch gives the group a
-  title of its own.
-- A chosen button sets the variable (`0x0058ecb0`) and sends `'stat'` to the
-  page, whose handler compares the control's name with `'rend'` at
-  `0x006d2e52`. The patch sets the filter there (config.json's `filter`),
-  and clears the name, so the handler does nothing more.
 - The size changes while playing: the current screen (`0x006cf0e0`, no
   arguments) changes to a size with its method at vtable `+0x70` (the size,
   and whether to save it), which ends in `0x006ce920`; that lays the screen
@@ -269,7 +269,7 @@ language whose common short words `Data/text.{}` holds most often.
 for Tropico 2 the size the game screen is a scale of. `window` takes the
 window's (the screen's in full screen, the page's in a browser) and follows
 it; WxH takes that; `off` keeps the game's own sizes and 4:3. `game_scale` is
-the scale, `filter` the filter, which the graphics page writes too.
+the scale, `filter` the filter.
 
 `interface` (50 to 100) is how much of the game screen the interface size may
 take, in per cent: it is the largest of the game's five whose width and height

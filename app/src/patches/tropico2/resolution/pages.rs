@@ -5,19 +5,13 @@
 //! 2.5x, 3x, 4x or 5x, as long as that leaves at least 640x480, shown as large as fits. The
 //! interface takes the largest of the game's sizes that fits that screen.
 //!
-//! The resolution, the scale and the full screen are chosen in the settings menu: the page's
-//! slider and box for them are hidden once it is built, and what is below the box moves up.
-//!
-//! The 3D mode's choice ('rend': hardware or software, which here means nothing) is the
-//! filter's (nearest or linear): a group of two radio buttons, given a variable of the patch's to
-//! show and set instead of the 3D mode's. When a button is chosen, the filter changes at the
-//! page's handler of changes, and the handler is made to do nothing more.
+//! The resolution, the scale, the filter and the full screen are chosen in the settings menu: the
+//! page's controls for them (the filter's was the 3D mode, hardware or software, which here
+//! means nothing) are hidden once it is built, and what is below the box moves up.
 
 use rc_hle::api::{Cpu, ld32, st8, st32};
-use rc_platform::scale::Filter;
 use rc_runtime::cpu::{EAX, EBP, ECX};
 use rc_runtime::dispatch::on_point;
-use rc_runtime::process::PATCH_VARS;
 
 use super::super::lang::{Text, guest_text};
 use super::super::{
@@ -31,37 +25,20 @@ const PAGE_LAY_OUT: u32 = 0x006d_a010;
 const BOOK_PAGE: u32 = 0x3fc;
 
 /// The page's builder has just looked up a control's title (in eax; the control's name is in its
-/// frame); the group's builder a button's text (in eax; the group's name and the button's number
-/// are in its frame).
-const GROUP_TITLE: u32 = 0x006d_51d7;
+/// frame).
+const TITLE: u32 = 0x006d_51d7;
 const P_NAME: i32 = -0x2c;
-const OPTION_TEXT: u32 = 0x006d_656f;
-const G_NAME: i32 = 0x0c;
-const G_OPTION: i32 = -0x18;
-/// The group (in the builder's frame) has been given the variable it shows and sets.
-const GROUP_BOUND: u32 = 0x006d_66a1;
-const G_GROUP: i32 = -0x14;
-const G_VALUE: u32 = 0xc0;
-/// The page's handler of changes compares the control's name (in its frame) with 'rend'.
-const GROUP_CHANGED: u32 = 0x006d_2e52;
-const H_NAME: i32 = -0x6c;
+/// A control's text for the status line has just been looked up (in eax), for the page's builder
+/// (which called from one of `HINT_CALLERS`); the caller's frame is the builder's.
+const HINT: u32 = 0x006d_2129;
+const HINT_CALLERS: [u32; 3] = [0x006d_5298, 0x006d_5360, 0x006d_5375];
 
-/// A control's text for the status line has just been looked up (in eax), for the group's
-/// builder (which called from `HINT_CALLER`) for a button, or the page's (from
-/// `PAGE_HINT_CALLERS`) for its other controls; the caller's frame is the builder's.
-const OPTION_HINT: u32 = 0x006d_2129;
-const HINT_CALLER: u32 = 0x006d_6609;
-const PAGE_HINT_CALLERS: [u32; 3] = [0x006d_5298, 0x006d_5360, 0x006d_5375];
-
-const RENDER: u32 = name(b"rend");
-/// The resolution's slider, and the full screen's box.
+/// The resolution's slider, the 3D mode's choice, and the full screen's box.
 const RESOLUTION: u32 = name(b"reso");
+const RENDER: u32 = name(b"rend");
 const FULL_SCREEN: u32 = name(b"full");
 /// (This box is the scrolling's, but its texts are looked up here too.)
 const REDUCED_SHIFTING: u32 = name(b"redu");
-
-/// The filter as the group shows it: 0 nearest, 1 linear.
-const VAR_FILTER: u32 = PATCH_VARS;
 
 /// The scales, in tenths.
 const SCALES: [u32; 7] = [10, 15, 20, 25, 30, 40, 50];
@@ -121,17 +98,21 @@ fn say(c: &mut Cpu, text: Text) {
     }
 }
 
-/// Hide the slider with the line above it, and the box, into whose place the rest moves up.
+/// Hide the slider and the 3D mode with the lines above them, and the box, into whose place the
+/// rest moves up.
 fn without_the_screen(page: u32) {
     let y_of = |w: u32| int(w + W_PLACE + 4);
     let mut all: Vec<u32> = children(page).filter(|&w| is_shown(w)).collect();
     all.sort_by_key(|&w| y_of(w));
     let named = |n: u32| all.iter().position(|&w| ld32(w + W_NAME) == n);
-    let (Some(full), Some(slider)) = (named(FULL_SCREEN), named(RESOLUTION)) else {
+    let Some(full) = named(FULL_SCREEN) else {
         return;
     };
-    for w in [all[full], all[slider], all[slider.saturating_sub(1)]] {
-        st8(w + W_SHOWN, 0);
+    st8(all[full] + W_SHOWN, 0);
+    for at in [RENDER, RESOLUTION].into_iter().filter_map(named) {
+        for w in [all[at], all[at.saturating_sub(1)]] {
+            st8(w + W_SHOWN, 0);
+        }
     }
     let by = all
         .get(full + 1)
@@ -149,68 +130,27 @@ guest_fns! {
         without_the_screen(book + BOOK_PAGE);
     }
 
-    fn group_title(c) {
-        match ld32(local(c, P_NAME)) {
-            RENDER => say(c, Text::Filter),
-            REDUCED_SHIFTING => say(c, Text::NoEdgeScroll),
-            _ => {}
+    fn title(c) {
+        if ld32(local(c, P_NAME)) == REDUCED_SHIFTING {
+            say(c, Text::NoEdgeScroll);
         }
     }
 
-    fn option_hint(c) {
+    fn hint(c) {
         let ebp = c.r[EBP];
         let (builder, from) = (ld32(ebp), ld32(ebp + 4));
-        let within = |offset: i32| ld32(builder.wrapping_add_signed(offset));
-        if PAGE_HINT_CALLERS.contains(&from) {
-            if within(P_NAME) == REDUCED_SHIFTING {
-                say(c, Text::NoEdgeScrollHint);
-            }
-        } else if from == HINT_CALLER && within(G_NAME) == RENDER {
-            let linear = within(G_OPTION) == 1;
-            say(c, if linear { Text::LinearHint } else { Text::NearestHint });
-        }
-    }
-
-    /// The first button: nearest; the second linear.
-    fn option_text(c) {
-        if ld32(local(c, G_NAME)) == RENDER {
-            let linear = ld32(local(c, G_OPTION)) == 1;
-            say(c, if linear { Text::Linear } else { Text::Nearest });
-        }
-    }
-
-    /// (The filters only the settings menu offers all smooth the picture in some way.)
-    fn group_bound(c) {
-        if ld32(local(c, G_NAME)) == RENDER {
-            let sharp = rc_platform::display_get().filter == Filter::Sharp;
-            st32(VAR_FILTER, u32::from(!sharp));
-            st32(ld32(local(c, G_GROUP)) + G_VALUE, VAR_FILTER);
-        }
-    }
-
-    fn group_changed(c) {
-        let name_at = local(c, H_NAME);
-        if ld32(name_at) != RENDER {
-            return;
-        }
-        st32(name_at, 0);
-        let mut d = rc_platform::display_get();
-        let linear = ld32(VAR_FILTER) == 1;
-        if linear != (d.filter != Filter::Sharp) {
-            d.filter = if linear { Filter::Smooth } else { Filter::Sharp };
-            rc_platform::display(&d);
-            rc_platform::display_store();
+        if HINT_CALLERS.contains(&from)
+            && ld32(builder.wrapping_add_signed(P_NAME)) == REDUCED_SHIFTING
+        {
+            say(c, Text::NoEdgeScrollHint);
         }
     }
 }
 
 pub fn register() {
     hook(PAGE_LAY_OUT, page_lay_out);
-    on_point(GROUP_TITLE, group_title);
-    on_point(OPTION_HINT, option_hint);
-    on_point(OPTION_TEXT, option_text);
-    on_point(GROUP_BOUND, group_bound);
-    on_point(GROUP_CHANGED, group_changed);
+    on_point(TITLE, title);
+    on_point(HINT, hint);
 }
 
 #[cfg(test)]
