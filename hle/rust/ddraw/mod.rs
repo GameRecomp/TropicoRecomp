@@ -15,6 +15,7 @@ mod blit;
 pub use blit::sum_of;
 pub use enlarge::Place;
 mod d3d;
+mod empty;
 mod enlarge;
 mod over;
 
@@ -22,6 +23,7 @@ use crate::api::*;
 use crate::gdi32;
 use crate::host;
 use blit::{Rect, Surface};
+use empty::Empty;
 use rc_runtime::{clock, imports, process, thread};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -93,6 +95,8 @@ struct Object {
     s: Surface,
     /// Palette entries as 0x00RRGGBB.
     rgb: Option<Box<[u32; 256]>>,
+    /// Which of the surface's tiles show only the world on the hardware.
+    empty: Empty,
 }
 
 #[derive(Default)]
@@ -367,6 +371,7 @@ impl Display {
             iface: [0; VERSIONS],
             s: Surface::default(),
             rgb: None,
+            empty: Empty::default(),
         });
         i
     }
@@ -421,6 +426,18 @@ impl Display {
     fn surface_mut(&mut self, p: u32) -> &mut Surface {
         let o = self.this(p, Kind::Surface);
         &mut self.objects[o].as_mut().expect("this").s
+    }
+
+    /// Copy the pixels of a surface over a world on the hardware to another, `before` as it was.
+    fn copy_empty(&mut self, from: usize, to: usize, before: &Surface) {
+        let mut empty = self.at(from).map(|x| std::mem::take(&mut x.empty));
+        let source = self.at(from).map(|x| x.s);
+        if let (Some(empty), Some(source), Some(x)) = (&mut empty, source, self.at(to)) {
+            empty.copy(&source, &mut x.empty, before, &x.s);
+        }
+        if let (Some(empty), Some(x)) = (empty, self.at(from)) {
+            x.empty = empty;
+        }
     }
 
     /// Something is drawn on a surface.
@@ -552,7 +569,10 @@ fn draw_over(s: &Surface) -> bool {
     if !rc_platform::over_is_kept(size) {
         d.over.forget();
     }
-    let parts = d.over.update(s, &mut frame);
+    let d = &mut *d;
+    let primary = d.objects.get(d.primary).and_then(Option::as_ref);
+    let empty = primary.and_then(|x| x.empty.of(s));
+    let parts = d.over.update(s, &mut frame, empty);
     let shown = rc_platform::present_over(s.picture, &frame, size, &parts);
     d.frame = frame;
     if !shown {
@@ -1140,6 +1160,7 @@ stdcall! {
         let along = flags & DDBLT_COLORFILL == 0 && world_along(this, drp, source, srp, flags);
         let o = {
             let mut d = display();
+            let before = d.surface(this).1;
             d.surface_mut(this).changed();
             let (o, dst) = d.surface(this);
             d.drawn_on(o, &dst);
@@ -1147,10 +1168,14 @@ stdcall! {
             let whole = dst.whole(dr);
             if flags & DDBLT_COLORFILL != 0 {
                 let colour = ld32(fx + 80);
+                if whole && dst.by_hardware {
+                    if let Some(x) = d.at(o) {
+                        x.empty.clear(&before, &dst);
+                    }
+                }
                 let s = d.surface_mut(this);
                 if whole && s.by_hardware {
                     // It draws first this time too, over this colour.
-                    dst.fill(dr, blit::WORLD_KEY.into());
                     (s.world, s.world_version, s.cleared) = (true, s.version, Some(colour));
                 } else {
                     dst.fill(dr, colour);
@@ -1181,6 +1206,7 @@ stdcall! {
                     dr.r = dr.l + stretch as i32;
                 }
                 match std::mem::take(&mut d.widen) {
+                    _ if along => d.copy_empty(from, o, &before),
                     0 => blit::blit(&dst, dr, &src, sr, key),
                     width => blit::widen(&dst, dr, &src, sr, key, width as i32),
                 }

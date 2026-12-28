@@ -205,7 +205,7 @@ impl Surface {
             .chunks_mut(BAND * self.w as usize)
             .map(Mutex::new)
             .collect();
-        parallel::run(bands.len(), &|i| {
+        parallel::run_few(bands.len(), &|i| {
             let mut band = bands[i].lock().unwrap_or_else(PoisonError::into_inner);
             rows(i * BAND, &mut band);
         });
@@ -319,7 +319,7 @@ impl Surface {
             }
         };
         if rows.len() * n >= LARGE {
-            parallel::run(rows.len().div_ceil(BLIT_ROWS), &|i| {
+            parallel::run_few(rows.len().div_ceil(BLIT_ROWS), &|i| {
                 let first = rows.start + (i * BLIT_ROWS) as i32;
                 (first..(first + BLIT_ROWS as i32).min(rows.end)).for_each(fill_row);
             });
@@ -535,7 +535,7 @@ pub fn blit(d: &Surface, dr: Rect, s: &Surface, sr: Rect, key: Option<u32>) {
     let apart = to.1 <= from.0 || from.1 <= to.0;
     let count = rows.len();
     if apart && count * (x1 - x0).max(0) as usize >= LARGE {
-        parallel::run(count.div_ceil(BLIT_ROWS), &|i| {
+        parallel::run_few(count.div_ceil(BLIT_ROWS), &|i| {
             let first = i * BLIT_ROWS;
             let last = (first + BLIT_ROWS).min(count);
             (rows.start + first as i32..rows.start + last as i32).for_each(row);

@@ -111,7 +111,7 @@ impl Sums {
         all.sort_unstable_by_key(|t| (t.object, t.address));
         all.dedup_by_key(|t| (t.object, t.address));
         let sums: Vec<AtomicU64> = all.iter().map(|_| AtomicU64::new(0)).collect();
-        parallel::run(all.len().div_ceil(RUN), &|i| {
+        parallel::run_few(all.len().div_ceil(RUN), &|i| {
             let run = i * RUN..((i + 1) * RUN).min(all.len());
             for (t, sum) in all[run.clone()].iter().zip(&sums[run]) {
                 sum.store(texel_sum(t), Relaxed);
@@ -285,7 +285,7 @@ fn each_row(s: &Surface, argb: &mut Vec<u32>, work: impl Fn(&mut [u16], &mut [u3
     }
     let buffer = Buffer(argb.as_mut_ptr());
     let per = h.div_ceil(RUNS);
-    parallel::run(RUNS, &|i| {
+    parallel::run_few(RUNS, &|i| {
         for y in (i * per).min(h)..((i + 1) * per).min(h) {
             let row = bytes(s.pixels + y as u32 * s.pitch, 2 * w);
             // SAFETY: the surface's row (from an aligned allocation, its pitch a multiple of

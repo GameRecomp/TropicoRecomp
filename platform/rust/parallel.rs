@@ -13,7 +13,7 @@ mod threads {
         1
     }
 
-    pub fn run(count: usize, work: Work) {
+    pub fn run(count: usize, _most: usize, work: Work) {
         (0..count).for_each(work);
     }
 }
@@ -108,9 +108,10 @@ mod threads {
         pool().1 + 1
     }
 
-    pub fn run(count: usize, work: Work) {
+    /// On so many threads at most, the caller's too.
+    pub fn run(count: usize, most: usize, work: Work) {
         let (pool, started) = pool();
-        let helpers = (*started).min(count.saturating_sub(1));
+        let helpers = (*started).min(count.min(most).saturating_sub(1));
         if helpers == 0 {
             return (0..count).for_each(work);
         }
@@ -146,7 +147,14 @@ pub fn workers() -> usize {
 /// Do all `count` runs of the work, on all cores, and return when they are done. Work must not
 /// start other work.
 pub fn run(count: usize, work: Work) {
-    threads::run(count, work);
+    threads::run(count, usize::MAX, work);
+}
+
+/// The same on a few cores, for passes over a picture's memory: a few are as fast as all, since
+/// they wait for the memory, and what waits for the last of all cores takes long when another
+/// program has one of them.
+pub fn run_few(count: usize, work: Work) {
+    threads::run(count, 4, work);
 }
 
 #[cfg(test)]
@@ -158,10 +166,12 @@ mod tests {
         for count in [0, 1, 3, 100] {
             for _ in 0..200 {
                 let made: Vec<AtomicUsize> = (0..count).map(|_| AtomicUsize::new(0)).collect();
-                super::run(count, &|i| {
+                let work = |i: usize| {
                     made[i].fetch_add(1, Ordering::Relaxed);
-                });
-                assert!(made.iter().all(|m| m.load(Ordering::Relaxed) == 1));
+                };
+                super::run(count, &work);
+                super::run_few(count, &work);
+                assert!(made.iter().all(|m| m.load(Ordering::Relaxed) == 2));
             }
         }
     }

@@ -10,12 +10,9 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 use super::blit::{from_565, Surface, WORLD_KEY};
+use super::empty::{COLUMNS, ROWS};
 use crate::api::bytes;
 use rc_platform::{parallel, Change};
-
-/// A tile's size in pixels.
-const ROWS: usize = 32;
-const COLUMNS: usize = 128;
 
 /// What a tile is to the picture that the texture has: the same, the same from elsewhere, or new.
 const SAME: u8 = 0;
@@ -32,6 +29,8 @@ pub type Part = (i32, i32, i32, i32);
 pub struct Over {
     width: usize,
     raw: Vec<u8>,
+    /// The tiles known to show only the world there.
+    empty: Vec<bool>,
 }
 
 impl Over {
@@ -39,30 +38,35 @@ impl Over {
         Over {
             width: 0,
             raw: Vec::new(),
+            empty: Vec::new(),
         }
     }
 
     /// The texture is gone, or was not given the last parts.
     pub fn forget(&mut self) {
         self.raw.clear();
+        self.empty.clear();
     }
 
     /// The parts of an RGB565 surface that differ from what the texture has, their pixels as
     /// 0xAARRGGBB at their places in `argb` (as large as the surface; the rest of it is left
     /// as it is). What shows the world is 0 there.
-    pub fn update(&mut self, s: &Surface, argb: &mut [u32]) -> Vec<Part> {
+    /// `empty`: the surface's tiles known to show only the world.
+    pub fn update(&mut self, s: &Surface, argb: &mut [u32], empty: Option<&[bool]>) -> Vec<Part> {
         let pixel = |p| match p {
             WORLD_KEY => 0,
             p => from_565(p.into()) | 0xff00_0000,
         };
-        self.update_from(size_of(s), &rows_of(s), argb, None, pixel)
+        self.update_from(size_of(s), &rows_of(s), argb, None, empty, pixel)
             .parts
     }
 
     /// The same for a surface that is all of the picture, of 0x00RRGGBB. Much of it may be what
     /// was in the area (left, top, right, bottom, all inside), moved so far.
     pub fn update_whole(&mut self, s: &Surface, rgb: &mut [u32], moved: Option<Moved>) -> Change {
-        self.update_from(size_of(s), &rows_of(s), rgb, moved, |p| from_565(p.into()))
+        self.update_from(size_of(s), &rows_of(s), rgb, moved, None, |p| {
+            from_565(p.into())
+        })
     }
 
     fn update_from<'a>(
@@ -71,11 +75,13 @@ impl Over {
         row: &(dyn Fn(usize) -> &'a [u8] + Sync),
         argb: &mut [u32],
         moved: Option<Moved>,
+        empty: Option<&[bool]>,
         pixel: impl Fn(u16) -> u32 + Sync,
     ) -> Change {
         let size = 2 * width * height;
         let all = self.raw.len() != size || self.width != width;
         if all {
+            self.empty.clear();
             self.raw.clear();
             self.raw.resize(size, 0);
             self.width = width;
@@ -86,10 +92,16 @@ impl Over {
             .map(|_| AtomicU8::new(NEW))
             .collect();
         let old = &self.raw;
+        let was_empty = |i: usize| self.empty.get(i) == Some(&true);
         if !all {
-            parallel::run(height.div_ceil(ROWS), &|i| {
+            parallel::run_few(height.div_ceil(ROWS), &|i| {
                 let rows = i * ROWS..((i + 1) * ROWS).min(height);
                 for column in 0..columns {
+                    let tile = i * columns + column;
+                    if empty.is_some_and(|e| e[tile]) && was_empty(tile) {
+                        tiles[tile].store(SAME, Relaxed);
+                        continue;
+                    }
                     let from = column * COLUMNS;
                     let to = (from + COLUMNS).min(width);
                     let is_same = |by: (i32, i32)| {
@@ -125,7 +137,7 @@ impl Over {
             .zip(argb.chunks_mut(width * ROWS))
             .map(Mutex::new)
             .collect();
-        parallel::run(bands.len(), &|i| {
+        parallel::run_few(bands.len(), &|i| {
             let mut band = bands[i].lock().unwrap_or_else(PoisonError::into_inner);
             let (raw, argb) = &mut *band;
             for column in 0..columns {
@@ -147,6 +159,12 @@ impl Over {
         drop(bands);
 
         let tiles: Vec<u8> = tiles.into_iter().map(AtomicU8::into_inner).collect();
+        let is_empty = |i: usize| match empty {
+            Some(empty) => empty[i],
+            None => tiles[i] == SAME && was_empty(i),
+        };
+        let now_empty = (0..tiles.len()).map(is_empty).collect();
+        self.empty = now_empty;
         // Moving some takes a copy of the whole picture: it is to save an eighth of it.
         let few = tiles.iter().filter(|&&t| t == MOVED).count() < tiles.len() / 8;
         let parts_of = |is_one: &dyn Fn(u8) -> bool| {
@@ -214,6 +232,7 @@ mod tests {
                 &|y| &pixels[2 * w * y..][..2 * w],
                 argb,
                 None,
+                None,
                 |p| match p {
                     WORLD_KEY => 0,
                     p => from_565(p.into()) | 0xff00_0000,
@@ -262,7 +281,8 @@ mod tests {
         let mut show = |pixels: &[u8], by: (i32, i32)| {
             let row = |y: usize| &pixels[2 * w * y..][..2 * w];
             let moved = Some(([0, 0, w as i32 - 1, 199], by));
-            let change = over.update_from((w, h), &row, &mut rgb, moved, |p| from_565(p.into()));
+            let change =
+                over.update_from((w, h), &row, &mut rgb, moved, None, |p| from_565(p.into()));
             let before = texture.clone();
             let mut areas = |parts: &[Part], from: &[u32], by: (i32, i32)| {
                 for &(x, y, w1, h1) in parts {
