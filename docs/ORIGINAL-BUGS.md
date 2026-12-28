@@ -207,7 +207,7 @@ Nothing here was looked for in the program, unless it says so. Most need a saved
 - The population shrinks above about 1450 although more are born than die (perhaps intended).
 - Soldiers stay in alarm and starve; teachers quit at once whatever they are paid.
 - The yearbook loses its history after the editor was used.
-- The French GOG release lacks 13 maps.
+- The Spanish, French and Italian GOG releases lack 13 of the 45 maps that the English and German ones have.
 
 **Tropico 2**
 

@@ -32,18 +32,27 @@ id = "gog-es"
 store = "gog"
 language = "es"
 content = ["base"]
+media = [
+  { file = "setup_tropico2_spanish_2.1.0.14.exe", kind = "inno", size = 1192937312, sha256 = "876a376ea62e682351c314e10e702f1286db2f73d2fc44e88fafbea9264355fd" },
+]
 
 [[variant]]
 id = "gog-fr"
 store = "gog"
 language = "fr"
 content = ["base"]
+media = [
+  { file = "setup_tropico2_french_2.1.0.14.exe", kind = "inno", size = 1170060624, sha256 = "77deba4bdf773b20a69de41c1a2ff60b4894ccf402a3c05468fc4567b43923dd" },
+]
 
 [[variant]]
 id = "gog-it"
 store = "gog"
 language = "it"
 content = ["base"]
+media = [
+  { file = "setup_tropico2_italian_2.1.0.14.exe", kind = "inno", size = 1173690328, sha256 = "b998d8327b4658979ed370b049a0d69dbb712546a7d98c61a4ceefbdd45bf134" },
+]
 
 # --- executables -------------------------------------------------------------
 

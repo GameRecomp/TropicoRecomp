@@ -10,6 +10,31 @@ numbers.
 Only metadata is recorded here: hashes, sizes, addresses, counts and import
 names. No code or text from the games.
 
+## The installers
+
+GOG's version 2.1.0.14 of both games, in five languages. All ten were unpacked, every file
+checked against the installer's own hash, and played by script into a new game (2026-12-28).
+
+| File | Language | Bytes | SHA-256 |
+|---|---|---|---|
+| `setup_tropico_2.1.0.14.exe` | en | 859,990,344 | `a465a404654703d3d7ff36285c020d707757e83ecfec4b63da2d8e6ce40617c0` |
+| `setup_tropico_german_2.1.0.14.exe` | de | 858,292,824 | `56c9cfbc59fc027593446d6b8f2b9f2a8d3e25c818c15353064cd26cf4063926` |
+| `setup_tropico_spanish_2.1.0.14.exe` | es | 880,666,672 | `cb1057e83e809f66cc7c0aac8375f17576f0714d367f9d051924129e5ff9869b` |
+| `setup_tropico_french_2.1.0.14.exe` | fr | 869,053,424 | `479794cf69e47413aabced93fdf1334b360e0cc6b57432de6629913bac774b11` |
+| `setup_tropico_italian_2.1.0.14.exe` | it | 858,687,016 | `8e41b7dfe62a8bd2907b01a70ae7c22f83e6e27439d6af2d5c19fdfc9efaf52f` |
+| `setup_tropico2_2.1.0.14.exe` | en | 1,181,036,048 | `fbf1c46a2d6fbe325fcf78cc08097f200990c4b1d43e163ac4f4a8b17c3e5a4e` |
+| `setup_tropico2_german_2.1.0.14.exe` | de | 1,173,946,208 | `933b8ba0940431f44e887bbb65de4cac9cedc1002c7bfab05a000e2749c6357d` |
+| `setup_tropico2_spanish_2.1.0.14.exe` | es | 1,192,937,312 | `876a376ea62e682351c314e10e702f1286db2f73d2fc44e88fafbea9264355fd` |
+| `setup_tropico2_french_2.1.0.14.exe` | fr | 1,170,060,624 | `77deba4bdf773b20a69de41c1a2ff60b4894ccf402a3c05468fc4567b43923dd` |
+| `setup_tropico2_italian_2.1.0.14.exe` | it | 1,173,690,328 | `b998d8327b4658979ed370b049a0d69dbb712546a7d98c61a4ceefbdd45bf134` |
+
+The game's program, `binkw32.dll` and `Mss32.dll` are the same in every language, so everything below
+holds for all five. `goggame-*.info` names the language. What differs in the files:
+
+- Tropico: English and German have 45 maps, Spanish, French and Italian 32.
+- Tropico 2: 66 files in `Maps` in every language; the nine numbered scenarios have translated names,
+  some with letters outside ASCII. One in the French installer is misspelt there ("Pičges" for "Pièges").
+
 ## Tropico 1: `Tropico.EXE`
 
 | Property | Value |
