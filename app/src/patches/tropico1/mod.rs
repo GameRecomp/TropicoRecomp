@@ -3,6 +3,7 @@
 
 mod art;
 mod artgen;
+mod bugs;
 mod fullscreen;
 mod ground;
 mod interface;
@@ -39,6 +40,7 @@ pub fn register() {
     shade::register();
     sprite::register();
     later::register();
+    bugs::register();
 }
 
 /// Once the game's data is in guest memory.

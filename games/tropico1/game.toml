@@ -157,6 +157,8 @@ points = [
     0x00494ee2, # interface: they are drawn
     0x00531ec2, # resolution: a movie's frame is copied to be scaled
     0x00531fcb, # resolution: the movie scaler takes the part of a movie to draw
+    0x0043dc68, # bugs: an edict is paid for
+    0x004aa313, # bugs: a skipped meal is counted
 ]
 operands = [
     # resolution: the code that finds a mode's slot compares against slot 4
