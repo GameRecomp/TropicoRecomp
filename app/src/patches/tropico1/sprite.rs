@@ -9,10 +9,11 @@
 use rc_hle::api::{arg, ret};
 use rc_runtime::cpu::{Cpu, ECX, EDX, ESP};
 use rc_runtime::dispatch::hook;
-use rc_runtime::mem::{ld8, ld16, ld32, st16};
+use rc_runtime::mem::{ld8, ld16, ld32};
 
-use super::later::{self, Piece};
+use super::later::{self, Piece, Target};
 use super::original;
+use super::tiles::{self, Sources, Sum};
 
 const DRAW_SPRITE: u32 = 0x0053_8ba0;
 
@@ -77,7 +78,9 @@ unsafe extern "C" fn draw_sprite(c: *mut Cpu) {
     }
     let cpu = &mut *c;
     if let Some(s) = sprite(cpu) {
-        later::add((s.pixels, s.pitch), Piece::Sprite(s));
+        let surface = cpu.r[EDX];
+        let pitch = 2 * i32::from(ld16(surface + 4) as i16);
+        later::add((ld32(surface + 9), pitch), Piece::Sprite(s));
     }
     ret(cpu, 0, 9);
 }
@@ -88,6 +91,7 @@ pub struct Sprite {
     data: u32,
     left: i32,
     top: i32,
+    width: i32,
     height: i32,
     clip: Option<Clip>,
     palette: u32,
@@ -97,14 +101,11 @@ pub struct Sprite {
     opacity: i32,
     hard: bool,
     shades: [u32; 4],
-    /// The surface's pixels and the bytes of a row.
-    pixels: u32,
-    pitch: i32,
 }
 
 /// The sprite asked for, if any of it is to be seen.
 fn sprite(c: &Cpu) -> Option<Sprite> {
-    let (head, surface) = (c.r[ECX], c.r[EDX]);
+    let head = c.r[ECX];
     let short = |a: u32| i32::from(ld16(a) as i16);
     let int = |i| arg(c, i) as i32;
     let left = int(0).wrapping_add(short(head));
@@ -136,6 +137,7 @@ fn sprite(c: &Cpu) -> Option<Sprite> {
         data: ld32(head + 9),
         left,
         top,
+        width: short(head + 4),
         height,
         clip,
         palette: arg(c, 7),
@@ -144,9 +146,81 @@ fn sprite(c: &Cpu) -> Option<Sprite> {
         opacity: ld32(OPACITY) as i32,
         hard: ld32(HARD) != 0,
         shades: std::array::from_fn(|i| ld32(ld32(SHADES).wrapping_add(4 * i as u32))),
-        pixels: ld32(surface + 9),
-        pitch: 2 * short(surface + 4),
     })
+}
+
+/// What is known of a sprite's runs from a look through them.
+#[derive(Default)]
+pub struct Shape {
+    /// How many bytes they are, and the sum of these; 0: they have no end.
+    len: u32,
+    sum: u64,
+    /// Where each row's first run is.
+    rows: Vec<u32>,
+    /// Whether it has runs in the one colour, and in many.
+    plain: bool,
+    many: bool,
+    /// Whether it has some through a table of shades.
+    shades: bool,
+}
+
+impl Shape {
+    /// Looks through the runs, if they are not the ones known.
+    pub fn look(&mut self, data: u32, height: i32) {
+        if self.len != 0 && tiles::contents(data, self.len) == self.sum {
+            return;
+        }
+        *self = Shape::default();
+        let start = |at: u32| at + 1 + u32::from(ld8(data.wrapping_add(at)) >> 7);
+        let mut at = start(0);
+        self.rows.push(at);
+        loop {
+            let code = ld8(data.wrapping_add(at));
+            at += 1;
+            if code == 0 {
+                if self.rows.len() as i32 > height {
+                    return;
+                }
+                at = start(at);
+                self.rows.push(at);
+                continue;
+            }
+            if code & 0xc0 == 0xc0 {
+                if code & 0x3f == 0 {
+                    break;
+                }
+                continue;
+            }
+            if code & 0x80 == 0 {
+                at += u32::from(code);
+                continue;
+            }
+            let bits = if code & 0x20 == 0 { 7 } else { 15 };
+            let mut n = u32::from(code & bits);
+            if n == 0 {
+                n = ld8(data.wrapping_add(at)).into();
+                at += 1;
+            }
+            self.shades |= code & 0x20 == 0;
+            if code & 0x20 != 0 {
+                let many = code & 0x10 != 0;
+                self.many |= many;
+                self.plain |= !many;
+                at += if many { 2 * n } else { n };
+            }
+        }
+        self.len = at;
+        self.sum = tiles::contents(data, at);
+    }
+
+    pub fn is_sound(&self) -> bool {
+        self.len != 0
+    }
+
+    /// A row can be drawn without those above it: no colour goes from one run to a later one.
+    fn rows_are_alone(&self) -> bool {
+        !(self.plain && self.many)
+    }
 }
 
 impl Sprite {
@@ -159,8 +233,58 @@ impl Sprite {
         }
     }
 
-    /// The part of it in these rows, the last one inside.
-    pub fn draw(&self, [first_row, last_row]: [i32; 2]) {
+    pub fn clip(&self) -> Option<[i32; 4]> {
+        self.clip.map(|c| [c.left, c.top, c.right, c.bottom])
+    }
+
+    pub fn bounds(&self) -> [i32; 4] {
+        let (right, bottom) = (self.left + self.width - 1, self.top + self.height - 1);
+        [self.left, self.top, right, bottom]
+    }
+
+    /// Where its runs are, and how many rows it has.
+    pub fn data(&self) -> (u32, i32) {
+        (self.data, self.height)
+    }
+
+    /// Notes what it is drawn with.
+    pub fn sources(&self, sources: &mut Sources, shape: Option<&Shape>) {
+        sources.uses(self.palette, 512);
+        if shape.is_none_or(|s| s.shades) {
+            for table in self.shades {
+                sources.uses(table, 0x2_0000);
+            }
+        }
+    }
+
+    pub fn sum(&self, sources: &Sources, shape: Option<&Shape>) -> ([i32; 2], u64) {
+        let mut sum = Sum::new();
+        sum.add(sources.sum(self.palette));
+        if shape.is_none_or(|s| s.shades) {
+            for table in self.shades {
+                sum.add(sources.sum(table));
+            }
+        }
+        sum.pair(self.width, self.height);
+        sum.pair(self.opacity, self.hard.into());
+        sum.pair(self.plain.into(), 1);
+        if let Some(s) = shape {
+            sum.add(s.sum);
+            if s.plain {
+                self.colour.iter().for_each(|&v| sum.add(v as u64));
+            }
+            if let Some(c) = self.clip.filter(|_| !s.rows_are_alone()) {
+                // Which colour stays depends on what of a run is to be seen.
+                sum.pair(c.left - self.left, c.top - self.top);
+                sum.pair(c.right - self.left, c.bottom - self.top);
+            }
+        }
+        ([self.left, self.top], sum.value())
+    }
+
+    /// The part of it in the target's area; with its shape, rows and ends of rows outside are
+    /// not gone through.
+    pub fn draw(&self, to: &Target, shape: Option<&Shape>) {
         let Sprite {
             left,
             clip,
@@ -168,14 +292,14 @@ impl Sprite {
             plain,
             opacity,
             hard,
-            pitch,
             ..
         } = *self;
+        let [area_left, first_row, area_right, last_row] = to.area;
         if last_row < self.top {
             return;
         }
+        let alone = shape.filter(|s| s.rows_are_alone());
         let (mut y, mut colour, mut data) = (self.top, self.colour, self.data);
-        let mut row = self.pixels.wrapping_add_signed(pitch.wrapping_mul(y));
         let byte = |data: &mut u32| {
             let v = ld8(*data);
             *data = data.wrapping_add(1);
@@ -184,15 +308,41 @@ impl Sprite {
         // A row starts with its length, in one byte or two.
         let start = |data: u32| data.wrapping_add(1 + u32::from(ld8(data) >> 7));
         data = start(data);
+        let row_at = |y: i32| {
+            let rows = &alone?.rows;
+            rows.get((y - self.top) as usize)
+                .map(|&at| self.data.wrapping_add(at))
+        };
+        if alone.is_some() && first_row > y {
+            let Some(at) = row_at(first_row) else {
+                return;
+            };
+            (y, data) = (first_row, at);
+        }
+        // Of a run's pixels to be seen, those in the area.
+        let inside = |x: i32, (first, count): (i32, i32)| {
+            let from = first.max(area_left.saturating_sub(x));
+            let end = (first + count).min(area_right.saturating_sub(x).saturating_add(1));
+            (from, (end - from).max(0))
+        };
+        // SAFETY: a pixel of the target; the guest's surface or a tile.
+        let get = |at: *mut u8| unsafe { at.cast::<u16>().read_unaligned() };
+        let put = |at: *mut u8, v: u16| unsafe { at.cast::<u16>().write_unaligned(v) };
         let mut x = left;
         loop {
-            let code = byte(&mut data);
+            let past = x > area_right;
+            let next = if past { row_at(y + 1) } else { None };
+            let code = if past && alone.is_some() {
+                0
+            } else {
+                byte(&mut data)
+            };
             let above = y < first_row;
             let seen = |x, y, n| {
                 if above {
                     (0, 0)
                 } else {
-                    visible(clip, x, y, n)
+                    inside(x, visible(clip, x, y, n))
                 }
             };
             if code == 0 {
@@ -200,8 +350,11 @@ impl Sprite {
                 if y > last_row || clip.is_some_and(|c| y > c.bottom) {
                     return;
                 }
-                row = row.wrapping_add_signed(pitch);
-                data = start(data);
+                data = match next {
+                    Some(at) => at,
+                    None if past && alone.is_some() => return,
+                    None => start(data),
+                };
                 x = left;
                 continue;
             }
@@ -218,13 +371,13 @@ impl Sprite {
                 0 => i32::from(byte(&mut data)),
                 n => i32::from(n),
             };
-            let place = |first: i32| row.wrapping_add_signed((x + first) * 2);
+            let place = |first: i32| to.at(x + first, y);
             if code & 0x80 == 0 {
                 let n = i32::from(code);
                 let (first, count) = seen(x, y, n);
                 let (mut from, mut to) = (data.wrapping_add(first as u32), place(first));
                 for _ in 0..count {
-                    st16(to, ld16(palette.wrapping_add(2 * u32::from(ld8(from)))));
+                    put(to, ld16(palette.wrapping_add(2 * u32::from(ld8(from)))));
                     from = from.wrapping_add(1);
                     to = to.wrapping_add(2);
                 }
@@ -237,7 +390,7 @@ impl Sprite {
                 let (first, count) = seen(x, y, n);
                 let mut to = place(first);
                 for _ in 0..count {
-                    st16(to, ld16(table.wrapping_add(2 * u32::from(ld16(to)))));
+                    put(to, ld16(table.wrapping_add(2 * u32::from(get(to)))));
                     to = to.wrapping_add(2);
                 }
                 x += n;
@@ -251,11 +404,11 @@ impl Sprite {
                     let a = i32::from(ld8(from));
                     let pixel = match (a, opacity) {
                         (0, 0) => plain,
-                        (0, _) => mix(ld16(to), colour, opacity),
-                        (_, 0) => mix(ld16(to), colour, a),
-                        _ => mix(ld16(to), colour, a.wrapping_mul(opacity) >> 8),
+                        (0, _) => mix(get(to), colour, opacity),
+                        (_, 0) => mix(get(to), colour, a),
+                        _ => mix(get(to), colour, a.wrapping_mul(opacity) >> 8),
                     };
-                    st16(to, pixel);
+                    put(to, pixel);
                     from = from.wrapping_add(1);
                     to = to.wrapping_add(2);
                 }
@@ -264,26 +417,24 @@ impl Sprite {
             } else {
                 // A colour and an opacity for each pixel.
                 let n = length(15);
-                let (first, mut count) = visible(clip, x, y, n);
-                let (mut from, mut to) = (data.wrapping_add(2 * first as u32), place(first));
-                if above {
-                    if count > 0 && !hard {
-                        let last = from.wrapping_add(2 * (count - 1) as u32);
-                        colour = channels(ld16(palette.wrapping_add(2 * u32::from(ld8(last)))));
-                    }
-                    count = 0;
+                let whole = visible(clip, x, y, n);
+                let own = |i: i32| {
+                    let from = data.wrapping_add(2 * i as u32);
+                    ld16(palette.wrapping_add(2 * u32::from(ld8(from))))
+                };
+                if whole.1 > 0 && !hard {
+                    // Kept where the one colour is: later runs in one take the last one's.
+                    colour = channels(own(whole.0 + whole.1 - 1));
                 }
-                for _ in 0..count {
-                    let own = ld16(palette.wrapping_add(2 * u32::from(ld8(from))));
-                    let a = ld8(from.wrapping_add(1));
+                let (first, count) = if above { (0, 0) } else { inside(x, whole) };
+                let mut to = place(first);
+                for i in first..first + count {
+                    let a = ld8(data.wrapping_add(2 * i as u32 + 1));
                     if !hard {
-                        // Kept where the one colour is: later runs in one take this.
-                        colour = channels(own);
-                        st16(to, mix(ld16(to), colour, a.into()));
+                        put(to, mix(get(to), channels(own(i)), a.into()));
                     } else if a >= 0x80 {
-                        st16(to, own);
+                        put(to, own(i));
                     }
-                    from = from.wrapping_add(2);
                     to = to.wrapping_add(2);
                 }
                 data = data.wrapping_add(2 * n as u32);
@@ -300,71 +451,91 @@ pub fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rc_runtime::mem;
+    use rc_runtime::mem::{self, st16};
 
-    /// Drawn in bands of any height, a sprite with each kind of run is the same as in one go;
-    /// also in black, where a run takes the colour of one before it, maybe in another band.
+    /// Drawn in tiles of any size, a sprite with each kind of run is the same as in one go;
+    /// also in black, where a run takes the colour of one before it, maybe in another tile; and
+    /// without such runs, when the rows outside a tile are skipped.
     #[test]
-    fn bands_make_the_whole() {
+    fn tiles_make_the_whole() {
         const AT: u32 = 0x10_0000;
         const PIXELS: u32 = AT + 0x1_0000;
         const TABLE: u32 = AT + 0x4_0000;
         assert!(mem::reserve(64 << 20) && mem::commit(AT, 0x8_0000));
-        let mut runs = Vec::new();
-        for y in 0..24u8 {
-            runs.push(0); // the row's length, which drawing does not read
-            runs.extend([0xc0 | (y % 5 + 1), 3, y, y + 1, y + 2, 0x84 | (y % 4) << 3]);
-            runs.extend([0xa3, 0, 90, 200]);
-            if y % 7 == 2 {
-                runs.extend([0xb2, y, 100, y + 9, 255]);
+        for many in [true, false] {
+            let mut runs = Vec::new();
+            for y in 0..24u8 {
+                runs.push(0); // the row's length, of which only the first bit is read
+                runs.extend([0xc0 | (y % 5 + 1), 3, y, y + 1, y + 2, 0x84 | (y % 4) << 3]);
+                runs.extend([0xa3, 0, 90, 200]);
+                if many && y % 7 == 2 {
+                    runs.extend([0xb2, y, 100, y + 9, 255]);
+                }
+                runs.extend([0xa2, 40, 250, 0]);
             }
-            runs.extend([0xa2, 40, 250, 0]);
-        }
-        *runs.last_mut().unwrap() = 0xc0;
-        let bytes = |at: u32, len: usize| unsafe { mem::slice(at, len) };
-        bytes(AT, runs.len()).copy_from_slice(&runs);
-        for i in 0..0x1_0000 {
-            st16(TABLE + 2 * i, (i as u16).wrapping_mul(40503) ^ 0x1234);
-        }
-        let screen = || {
-            for i in 0..32 * 40 {
-                st16(PIXELS + 2 * i, (i as u16).wrapping_mul(2654));
+            *runs.last_mut().unwrap() = 0xc0;
+            let bytes = |at: u32, len: usize| unsafe { mem::slice(at, len) };
+            bytes(AT, runs.len()).copy_from_slice(&runs);
+            for i in 0..0x1_0000 {
+                st16(TABLE + 2 * i, (i as u16).wrapping_mul(40503) ^ 0x1234);
             }
-        };
-        for plain in [0, 0x8410] {
-            let clip = Clip {
-                left: 4,
-                top: 5,
-                right: 14,
-                bottom: 26,
+            let screen = || {
+                for i in 0..32 * 40 {
+                    st16(PIXELS + 2 * i, (i as u16).wrapping_mul(2654));
+                }
             };
-            for clip in [None, Some(clip)] {
-                let sprite = Sprite {
-                    data: AT,
-                    left: 2,
-                    top: 3,
-                    height: 24,
-                    clip,
-                    palette: TABLE,
-                    plain,
-                    colour: [1, 2, 3],
-                    opacity: 0,
-                    hard: false,
-                    shades: [TABLE; 4],
-                    pixels: PIXELS,
-                    pitch: 64,
+            for plain in [0, 0x8410] {
+                let clip = Clip {
+                    left: 4,
+                    top: 5,
+                    right: 14,
+                    bottom: 26,
                 };
-                screen();
-                let blank = bytes(PIXELS, 32 * 40 * 2).to_vec();
-                sprite.draw([i32::MIN, i32::MAX]);
-                let whole = bytes(PIXELS, 32 * 40 * 2).to_vec();
-                assert_ne!(whole, blank);
-                for band in [1, 2, 7, 16] {
+                for clip in [None, Some(clip)] {
+                    let sprite = Sprite {
+                        data: AT,
+                        left: 2,
+                        top: 3,
+                        width: 24,
+                        height: 24,
+                        clip,
+                        palette: TABLE,
+                        plain,
+                        colour: [1, 2, 3],
+                        opacity: 0,
+                        hard: false,
+                        shades: [TABLE; 4],
+                    };
+                    let screen_part = |area| Target {
+                        pixels: bytes(PIXELS, 1).as_mut_ptr(),
+                        pitch: 64,
+                        area,
+                        cover: None,
+                        corner: [0; 2],
+                    };
+                    let mut shape = Shape::default();
+                    shape.look(AT, 24);
+                    assert!(shape.is_sound() && shape.len as usize == runs.len());
                     screen();
-                    for i in (0..40 / band + 1).rev() {
-                        sprite.draw([i * band, i * band + band - 1]);
+                    let blank = bytes(PIXELS, 32 * 40 * 2).to_vec();
+                    sprite.draw(&screen_part([0, 0, 31, 39]), None);
+                    let whole = bytes(PIXELS, 32 * 40 * 2).to_vec();
+                    assert_ne!(whole, blank);
+                    for shape in [None, Some(&shape)] {
+                        for (wide, high) in [(32, 1), (32, 2), (32, 7), (5, 16), (3, 3)] {
+                            screen();
+                            for i in (0..40 / high + 1).rev() {
+                                for j in 0..32 / wide + 1 {
+                                    let (x, y) = (j * wide, i * high);
+                                    let area =
+                                        [x, y, (x + wide - 1).min(31), (y + high - 1).min(39)];
+                                    sprite.draw(&screen_part(area), shape);
+                                }
+                            }
+                            let same = bytes(PIXELS, 32 * 40 * 2) == whole;
+                            assert!(same, "tiles of {wide} x {high}");
+                        }
                     }
-                    assert!(bytes(PIXELS, 32 * 40 * 2) == whole, "bands of {band}");
                 }
             }
         }

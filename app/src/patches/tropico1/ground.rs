@@ -14,7 +14,8 @@ use rc_runtime::dispatch::hook;
 use rc_runtime::imports::call_guest;
 use rc_runtime::mem::{self, ld8, ld32, st32};
 
-use super::later::{self, Piece};
+use super::later::{self, Piece, Target};
+use super::tiles::{self, Sources, Sum};
 
 const DRAW_TILE: u32 = 0x0054_5120;
 const DRAW_TRIANGLE: u32 = 0x0054_6e00;
@@ -88,12 +89,12 @@ struct Edge {
 }
 
 impl Edge {
-    fn at(c: Corner) -> Edge {
+    fn at(c: Corner, [u, v]: [i32; 2]) -> Edge {
         Edge {
             x: c.x << 16,
             light: c.light << 16,
-            u: c.u.wrapping_add(int(START_U)),
-            v: c.v.wrapping_add(int(START_V)),
+            u: c.u.wrapping_add(u),
+            v: c.v.wrapping_add(v),
         }
     }
 
@@ -134,15 +135,18 @@ const BY_MASK: u8 = 2;
 
 /// What all rows of a piece have in common.
 struct Painter {
-    texture: *const u8,
-    light: *const u8,
-    mask: *const u8,
-    places: *const u8,
+    /// Where these are in the guest's memory.
+    texture: u32,
+    light: u32,
+    mask: u32,
+    places: u32,
     row_mask: i32,
     column_mask: i32,
     shift: u32,
     du: i32,
     dv: i32,
+    /// What is added to the corners' coordinates.
+    start: [i32; 2],
     screen: u32,
     pitch: i32,
     /// Left, top, right, bottom, all inside.
@@ -158,11 +162,6 @@ pub struct Ground {
     backwards: bool,
 }
 
-// SAFETY: the painter's pointers are into the guest's memory; whoever draws a piece on another
-// thread sees to it that the memory stays (`later`).
-unsafe impl Send for Ground {}
-unsafe impl Sync for Ground {}
-
 impl Ground {
     /// The first and the last row it may draw in.
     pub fn rows(&self) -> [i32; 2] {
@@ -173,13 +172,80 @@ impl Ground {
         }
     }
 
-    /// The part of it in these rows, the last one inside.
-    pub fn draw(&self, rows: [i32; 2]) {
-        if self.backwards {
-            self.sides.draw::<true>(&self.painter, rows);
-        } else {
-            self.sides.draw::<false>(&self.painter, rows);
+    pub fn draw(&self, to: &Target) {
+        // Its clip and the target's in one.
+        let mut to = *to;
+        if let Some([left, top, right, bottom]) = self.painter.clip {
+            let a = to.area;
+            to.area = [
+                a[0].max(left),
+                a[1].max(top),
+                a[2].min(right),
+                a[3].min(bottom),
+            ];
         }
+        if self.backwards {
+            self.sides.draw::<true>(&self.painter, &to);
+        } else {
+            self.sides.draw::<false>(&self.painter, &to);
+        }
+    }
+
+    pub fn clip(&self) -> Option<[i32; 4]> {
+        self.painter.clip
+    }
+
+    fn corners(&self) -> [Corner; 5] {
+        let Sides { top, a, b, .. } = self.sides;
+        [top, a[0], a[1], b[0], b[1]]
+    }
+
+    pub fn bounds(&self) -> [i32; 4] {
+        let x = self.corners().map(|c| c.x);
+        let [left, right] = x.iter().fold([x[0]; 2], |[l, r], &x| [l.min(x), r.max(x)]);
+        [left - 1, self.sides.top.y, right + 1, self.sides.end]
+    }
+
+    /// The least and the most brightness of its corners.
+    fn lights(&self) -> [u32; 2] {
+        let light = self.corners().map(|c| c.light.clamp(0, 0xff) as u32);
+        let widen = |[a, b]: [u32; 2], &l: &u32| [a.min(l), b.max(l)];
+        light.iter().fold([light[0]; 2], widen)
+    }
+
+    /// Notes what it is drawn with.
+    pub fn sources(&self, sources: &mut Sources) {
+        let p = &self.painter;
+        let texels = (p.row_mask + (p.column_mask >> p.shift) + 1) as u32;
+        sources.uses(p.texture, texels);
+        sources.uses_lights(p.light, self.lights());
+        if p.texels == Texels::Masked {
+            sources.uses(p.mask, texels);
+            sources.uses(p.places, 2 * texels);
+        }
+    }
+
+    pub fn sum(&self, sources: &Sources) -> ([i32; 2], u64) {
+        let (p, top) = (&self.painter, self.sides.top);
+        let mut sum = Sum::new();
+        sum.add(sources.sum(p.texture));
+        sum.add(sources.sum_of_lights(p.light, self.lights()));
+        sum.pair(p.texels as i32, self.backwards.into());
+        if p.texels == Texels::Masked {
+            sum.add(sources.sum(p.mask));
+            sum.add(sources.sum(p.places));
+        }
+        sum.pair(p.row_mask, p.column_mask);
+        sum.pair(p.shift as i32, self.sides.end - top.y);
+        sum.pair(p.du, p.dv);
+        sum.pair(p.start[0], p.start[1]);
+        sum.pair(self.sides.again.into(), 0);
+        for c in self.corners() {
+            sum.pair(c.x - top.x, c.y - top.y);
+            sum.pair(c.u, c.v);
+            sum.add(c.light as u64);
+        }
+        ([top.x, top.y], sum.value())
     }
 
     /// Draws it, now or later.
@@ -208,15 +274,16 @@ impl Painter {
         let light = call_guest(c, LIGHT_TABLE, &[light as u32]);
         let mask = int(MASK);
         Painter {
-            texture: host(texture),
-            light: host(light),
-            mask: host(ld32(MASK_TEXELS)),
-            places: host(ld32(PLACES)),
+            texture,
+            light,
+            mask: ld32(MASK_TEXELS),
+            places: ld32(PLACES),
             row_mask: mask >> 16,
             column_mask: mask,
             shift: ld32(SHIFT) & 31,
             du: int(STEP_U),
             dv: int(STEP_V),
+            start: [int(START_U), int(START_V)],
             screen: ld32(SCREEN),
             pitch: int(SCREEN_PITCH),
             clip: clipped.then(|| CLIP.map(int)),
@@ -226,7 +293,7 @@ impl Painter {
 
     /// The pixels from `x` to `end` of row `y`, both inside: to the right the first one a step
     /// after `from`, to the left at it. The brightness goes to `light`.
-    fn row<const LEFT: bool>(&self, y: i32, from: &Edge, end: i32, light: i32) {
+    fn row<const LEFT: bool>(&self, to: &Target, y: i32, from: &Edge, end: i32, light: i32) {
         let (mut x, mut end) = (from.x >> 16, end >> 16);
         let long = if LEFT { x - end } else { end - x };
         if long < 0 {
@@ -239,7 +306,8 @@ impl Painter {
             light.wrapping_sub(from.light).wrapping_div(by)
         };
         let (mut u, mut v, mut light) = (from.u, from.v, from.light);
-        if let Some([left, top, right, bottom]) = self.clip {
+        {
+            let [left, top, right, bottom] = to.area;
             let (first, last) = if LEFT { (end, x) } else { (x, end) };
             if y < top || y > bottom || last < left || first > right {
                 return;
@@ -260,8 +328,12 @@ impl Painter {
             light = light.wrapping_add(step);
         }
         let count = if LEFT { x - end } else { end - x } + 1;
-        let at = self.pitch.wrapping_mul(y).wrapping_add(x).wrapping_mul(2);
-        let to = host(self.screen.wrapping_add_signed(at));
+        if let Some(cover) = to.cover.filter(|_| self.texels == Texels::Plain) {
+            let (row, column) = to.in_tile(x.min(end), y);
+            let row = &cover[row];
+            row.set(row.get() | tiles::bits(column, column + count - 1));
+        }
+        let to = to.at(x, y);
         let start = [u, v, light, step];
         match self.texels {
             Texels::Plain => self.pixels::<LEFT, ALL>(to, count, start),
@@ -277,6 +349,8 @@ impl Painter {
         count: i32,
         [mut u, mut v, mut light, step]: [i32; 4],
     ) {
+        let [texture, table, mask, places] =
+            [self.texture, self.light, self.mask, self.places].map(|a| host(a).cast_const());
         for _ in 0..count {
             let row = (u >> 16) & self.row_mask;
             let at = row.wrapping_add((v & self.column_mask) >> self.shift) as isize;
@@ -284,16 +358,16 @@ impl Painter {
             // written where it would.
             unsafe {
                 let texel = match TEXELS {
-                    BY_MASK if *self.mask.offset(at) == 0 => None,
+                    BY_MASK if *mask.offset(at) == 0 => None,
                     BY_MASK => {
-                        let place = self.places.cast::<u16>().offset(at).read_unaligned();
-                        Some(*self.texture.add(usize::from(place)))
+                        let place = places.cast::<u16>().offset(at).read_unaligned();
+                        Some(*texture.add(usize::from(place)))
                     }
-                    _ => Some(*self.texture.offset(at)).filter(|&t| TEXELS == ALL || t != 0),
+                    _ => Some(*texture.offset(at)).filter(|&t| TEXELS == ALL || t != 0),
                 };
                 if let Some(texel) = texel {
                     let i = (light >> 8 & !0xff) as isize + isize::from(texel);
-                    let pixel = self.light.cast::<u16>().offset(i).read_unaligned();
+                    let pixel = table.cast::<u16>().offset(i).read_unaligned();
                     to.cast::<u16>().write_unaligned(pixel);
                 }
                 to = if LEFT {
@@ -324,14 +398,15 @@ struct Sides {
 impl Sides {
     /// `LEFT`: the rows go to the left. The edge at the right is a hair further in: a pixel on
     /// it belongs to the next piece.
-    fn draw<const LEFT: bool>(&self, painter: &Painter, [first_row, last_row]: [i32; 2]) {
+    fn draw<const LEFT: bool>(&self, painter: &Painter, to: &Target) {
+        let [_, first_row, _, last_row] = to.area;
         let first = |c| {
-            let mut e = Edge::at(c);
+            let mut e = Edge::at(c, painter.start);
             e.x = e.x.wrapping_sub(i32::from(LEFT));
             e
         };
         let second = |c, inside: bool| {
-            let mut e = Edge::at(c);
+            let mut e = Edge::at(c, painter.start);
             e.x = e.x.wrapping_sub(i32::from(!LEFT && inside));
             e
         };
@@ -374,7 +449,7 @@ impl Sides {
                 b.advance(&db);
             }
             if y >= first_row {
-                painter.row::<LEFT>(y, &a, b.x, b.light);
+                painter.row::<LEFT>(to, y, &a, b.x, b.light);
             }
             y = y.wrapping_add(1);
         }

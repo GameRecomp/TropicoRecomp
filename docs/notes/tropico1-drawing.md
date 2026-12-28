@@ -51,8 +51,8 @@ Only the format the runtime offers (5-6-5, no alpha) is done here; for others th
 
 `later.rs`. `0x00526220` paints a view of the world: the ground, tile by tile, and what stands on it, then the grid and the
 marks over it. While it runs, the pieces of ground and the sprites are only noted down, each with all it needs (corners,
-clip rectangle, places of texture and palette). They are then drawn in bands of 32 rows, on all cores; each band draws
-its part of the pieces in their order, so that every pixel comes out as from one after the other.
+clip rectangle, places of texture and palette). They are then drawn in tiles (below) or bands of rows, on all cores; each
+draws its part of the pieces in their order, so that every pixel comes out as from one after the other.
 
 What is noted has to be drawn before anybody else touches the pixels, or a texture goes. So these routines have it
 drawn first:
@@ -62,7 +62,26 @@ drawn first:
 - `0x0054e74b`, through which all memory is freed.
 
 With `[0x00616448]` set the painter looks for what is under the mouse, and reads a pixel after each piece: nothing is noted
-then. Nor is it in a browser, where there is one core.
+then.
+
+## Only what changed
+
+`tiles.rs`. The game paints the whole view for every frame, though little of it changes; at 3840x2160 that is 13,000 pieces.
+So the picture is kept in tiles of 128x64, and one is drawn only if it is not what it was. It is known by a sum of its
+pieces in their order: the places of their corners in the tile, and the contents of texture, table of lights (of the
+brightnesses used), palette and runs. The tiles lie on the island (`0x00613c2c`, `0x006145b0`: where that begins on the
+screen), so they stay the same as the view moves; only those at its edges are drawn then, and those with somebody walking.
+A tile that the ground does not cover whole is drawn every time, straight onto the screen: what is under it is not known.
+
+A sprite's runs are looked through once (`Shape` in `sprite.rs`) for where its rows begin, so that a tile or a band
+does not go through all rows above it. If one sprite has runs in one colour and in many, a run can take the colour of an
+earlier one, and all are gone through.
+
+The picture's way to the window is the same (`hle/rust/ddraw/over.rs`): of tiles of 128x32, only those that differ from
+the texture's are converted and sent. When the view moves, the graphics card first moves those tiles that are only
+elsewhere; `tiles.rs` says how far, and each is compared with where it would come from, so a wrong word does no harm.
+
+`shade.rs` does the rectangle behind a text box (`0x004ff890`, from `0x004ffd32` on) on all cores.
 
 Each time costs the waking of the other cores, so it matters how often it happens: while the two routines for equally
 bright pieces were still the game's, a view was drawn in 30 parts, and little was gained. Now it is two or three.

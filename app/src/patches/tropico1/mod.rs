@@ -12,8 +12,10 @@ mod options;
 mod preview;
 mod resolution;
 mod scroll;
+mod shade;
 mod sprite;
 mod textedit;
+mod tiles;
 mod vtext;
 
 use rc_hle::api::Global;
@@ -34,6 +36,7 @@ pub fn register() {
     fullscreen::register();
     interface::register();
     ground::register();
+    shade::register();
     sprite::register();
     later::register();
 }

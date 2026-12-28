@@ -144,6 +144,7 @@ points = [
     0x00491127, # fullscreen: the options page has read the windowed flag
     0x0047c375, # fullscreen: the start-up reads the windowed flag
     0x00503a11, # textedit: a text field's loop has read an event
+    0x004ffd32, # shade: a rectangle goes through a table of colours
     0x004f1e9c, # texts: the game has found the language of its texts
     0x00462d1d, # interface: the high scores are drawn
     0x004631d8, # interface: they are, and links added
