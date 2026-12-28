@@ -26,6 +26,9 @@ How far each was followed is said with it:
 | [6](#6-the-folder-save-is-missing) | Tropico 2 | Saving crashes if the folder `Save` is missing | reported | **handled** |
 | [7](#7-what-the-original-display-code-caused) | both | Faults of the old display code | reported | **do not apply**, mostly |
 | [8](#8-a-number-key-leads-to-a-stranger) | Tropico | A number key leads to another person after the one it was set to has died | tested | **fixed** |
+| [9](#9-ships-no-longer-dock-after-strikes) | Tropico | Ships no longer dock after strikes of the shipping lines | tested | **fixed** |
+| [10](#10-upkeep-is-listed-as-wages) | Tropico | The yearbook lists the upkeep of many buildings under wages | tested | **fixed** |
+| [11](#11-a-new-building-pays-more-than-is-allowed) | Tropico | A new building pays more than the World Bank allows | tested | **fixed** |
 
 More that players report is under [Reported, not traced](#reported-not-traced).
 
@@ -102,6 +105,37 @@ set again.
 key chose the newcomer; now it chooses nobody, and the second still works. Buildings go the same way in the code; that
 was not tried.
 
+### 9. Ships no longer dock after strikes
+
+Four ships can wait for a dock. Each has a place, which the dock keeps as the ship's number and which the ship gives back
+when it goes in. If the shipping lines go on strike while it waits, it leaves and keeps the place. Nothing else gives it back, so
+every such ship costs the dock a place for good; once all four are gone, no ship comes any more. Now a place is
+free again if the ship that has it is gone, or no longer bound for that dock. The game looks this up whenever a ship seeks a
+dock, so a saved game with a blocked dock recovers by itself.
+
+**Tested** in play, with time sped up: a strike begun while a ship waited left its place taken after the ship had
+gone; now it is free for the next. With all four places of the dock set to a ship that had gone, three ships came in the next
+250,000 minutes of the game (half a year) and none docked; now the first of them did. Four strikes in a row were not played.
+
+### 10. Upkeep is listed as wages
+
+The yearbook has two lines each, wages and upkeep, for churches, hospitals, schools and banks, and for docks, airports,
+power plants and the like. The upkeep of both groups was booked under the wages, and the two lines for upkeep stayed
+empty. All sums were right and still are. Years already in a saved game stay as they were booked.
+
+**Tested** by having the game book the upkeep of buildings of both groups, before and after. The page of the yearbook was not
+looked at.
+
+### 11. A new building pays more than is allowed
+
+When the World Bank limits pay ($20, $15, $10, $5 or $1 a month, by the debts), the pay in all buildings is lowered, and the
+page of a building offers no more. But a new building of a kind the island does not have yet starts with the usual pay
+of its kind, up to $20. It now starts within the limit. The limit of a stingy president ($25) is kept to in the same way;
+no kind starts above it.
+
+**Tested** by having the game make buildings with a limit set by hand: at $15 and $10 they paid $20, now $15 and $10. This may be
+what players mean by bankers whose pay ignores the limit; banks in particular were not tried.
+
 ## Addresses
 
 | # | Program | Where | What |
@@ -117,6 +151,12 @@ was not tried.
 | 5 | Tropico | `0x0040fb40`, `0x00426450` | A building is made (a free one is used up); its price |
 | 8 | Tropico | `0x0046ac60`, `0x0046ad10` | A number key is set; it is used. The keys are at `0x005f1538` |
 | 8 | Tropico | `0x004f3880` | A place in a list becomes free, where the fix is |
+| 9 | Tropico | `0x004baac0` | A waiting ship: on a strike it leaves, else `0x0041a5c0` gives its place back |
+| 9 | Tropico | `0x0041a6d0` | Whether a dock has a place left, where the fix is |
+| 10 | Tropico | `0x00415b74`, `0x004acd59` | The heading for the upkeep and for the wages, by the kind of building |
+| 10 | Tropico | `0x00415bc5` | The upkeep is booked, where the fix is |
+| 11 | Tropico | `0x0045d000` | The World Bank's limit, kept at `0x005f0c4d` |
+| 11 | Tropico | `0x00410ae8`, `0x004115ff`, `0x0041819d` | A building has its first pay, where the fix is |
 
 The fixes of Tropico are in `app/src/patches/tropico1/bugs.rs`.
 
@@ -128,14 +168,11 @@ Nothing here was looked for in the program, unless it says so. Most need a saved
 
 - Crashes: random ones in long games, during a rebel attack or a coup, near 2000 citizens, when a ship docks after a
   building that had requested workers was removed.
-- Ships no longer dock, for example after a second strike of the dock workers.
 - Factories ignore delivered raw materials; wood is lost when a lumber mill supplies a furniture factory and the dock.
 - Builders do not build for years.
 - The population shrinks above about 1450 although more are born than die (perhaps intended).
 - Soldiers stay in alarm and starve; teachers quit at once whatever they are paid.
-- Bankers' pay ignores the pay cap (the flaw "Cheapskate", the World Bank). Looked at: the World Bank's cap does go
-  through all buildings when it is set; no fault was found there, but not everything that sets pay was read.
-- The yearbook puts wages and maintenance together under "wages"; it loses its history after the editor was used.
+- The yearbook loses its history after the editor was used.
 - The French GOG release lacks 13 maps.
 
 **Tropico 2**

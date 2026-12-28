@@ -160,6 +160,11 @@ points = [
     0x0043dc68, # bugs: an edict is paid for
     0x004aa313, # bugs: a skipped meal is counted
     0x004f3880, # bugs: a place in one of the game's lists becomes free
+    0x00415bc5, # bugs: a building's upkeep is booked
+    0x00410ae8, # bugs: a new building has its pay
+    0x004115ff, # bugs: and one with another use
+    0x0041819d, # bugs: and one turned into another kind
+    0x0041a6d0, # bugs: a dock is asked whether another ship may wait for it
 ]
 operands = [
     # resolution: the code that finds a mode's slot compares against slot 4
