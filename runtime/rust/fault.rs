@@ -2,7 +2,7 @@
 //! A crash in guest memory, reported: the guest address that was not accessible, what kind of
 //! place it is, and what the program was doing ([`note`]). The handler only speaks and
 //! writes it down; the crash then goes on as it would have, so a debugger or a core dump still
-//! sees it.
+//! sees it. So are, on Unix, the ends a library or the graphics driver makes (`abort`).
 
 #[cfg(not(target_os = "emscripten"))]
 use crate::{mem, vm};
@@ -64,7 +64,7 @@ fn report(host: usize, write: bool) {
 #[cfg(all(unix, not(target_os = "emscripten")))]
 pub fn install() {
     unsafe extern "C" fn on_fault(
-        _sig: libc::c_int,
+        sig: libc::c_int,
         si: *mut libc::siginfo_t,
         _uc: *mut libc::c_void,
     ) {
@@ -72,6 +72,15 @@ pub fn install() {
         // which now ends the program as before.
         // (Whatever a lock held at the crash does to the report, the program ends.)
         libc::alarm(5);
+        let ended = match sig {
+            libc::SIGABRT => Some("aborted (by a library or the graphics driver)"),
+            libc::SIGILL => Some("an illegal instruction"),
+            libc::SIGFPE => Some("an arithmetic fault"),
+            _ => None,
+        };
+        if let Some(ended) = ended {
+            return crate::log::crashed(ended);
+        }
         report((*si).si_addr() as usize, false);
     }
     // SAFETY: a handler with the signature SA_SIGINFO asks for.
@@ -80,8 +89,15 @@ pub fn install() {
         sa.sa_sigaction = on_fault as *const () as usize;
         sa.sa_flags = libc::SA_SIGINFO | libc::SA_RESETHAND;
         libc::sigemptyset(&mut sa.sa_mask);
-        libc::sigaction(libc::SIGSEGV, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
+        for sig in [
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGABRT,
+            libc::SIGILL,
+            libc::SIGFPE,
+        ] {
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
     }
 }
 
